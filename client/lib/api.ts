@@ -7887,6 +7887,20 @@ export interface ApiRoulettePrize {
   active: boolean;
 }
 
+export type ApiRouletteSegmentType = "prize" | "try_again" | "no_prize";
+export interface ApiRouletteSegment {
+  id: string;
+  campaign_id: string;
+  position: number;
+  segment_type: ApiRouletteSegmentType;
+  probability_weight?: number;
+  prize_id?: string | null;
+  display_config: Record<string, unknown>;
+  active: boolean;
+}
+
+export type ApiRoulettePublicSegment = Omit<ApiRouletteSegment, "campaign_id">;
+
 export interface ApiRouletteCampaign {
   id: string;
   name: string;
@@ -7899,6 +7913,7 @@ export interface ApiRouletteCampaign {
   max_spins_per_customer?: number | null;
   created_by_admin_id?: string | null;
   prizes: ApiRoulettePrize[];
+  segments?: ApiRouletteSegment[];
 }
 export interface ApiRouletteMetrics {
   campaign_id: string; spins: number; rejected_spins: number; benefits: number;
@@ -7922,13 +7937,23 @@ export interface ApiRouletteBenefit {
   expires_at?: string | null;
   order_id?: string | null;
   order_item_id?: string | null;
+  segment_position?: number | null;
+  segment_type?: ApiRouletteSegmentType | null;
+}
+
+export interface ApiRouletteSpin {
+  spin_id: string;
+  outcome_type: ApiRouletteSegmentType;
+  segment_id: string;
+  segment_position: number;
+  benefit: ApiRouletteBenefit | null;
 }
 
 export const rouletteApi = {
-  active: () => get<{ id: string; name: string; popup_enabled: boolean; popup_delay_seconds: number; popup_frequency_policy: string; prizes: ApiRoulettePrize[] }>("/roulette/active"),
-  spin: (customerId: string) => {
-    const key = crypto.randomUUID();
-    return request<{ spin_id: string; benefit: ApiRouletteBenefit }>("POST", "/roulette/spins", { customer_id: customerId, session_id: sessionStorage.getItem("session_id") }, { "Idempotency-Key": key });
+  active: () => get<{ id: string; name: string; popup_enabled: boolean; popup_delay_seconds: number; popup_frequency_policy: string; prizes: ApiRoulettePrize[]; segments?: ApiRoulettePublicSegment[] }>("/roulette/active"),
+  spin: (customerId: string, idempotencyKey: string = crypto.randomUUID(), campaignId?: string) => {
+    if (!idempotencyKey.trim()) throw new Error("A chave de idempotência do giro é obrigatória.");
+    return request<ApiRouletteSpin>("POST", "/roulette/spins", { customer_id: customerId, session_id: sessionStorage.getItem("session_id"), ...(campaignId ? { campaign_id: campaignId } : {}) }, { "Idempotency-Key": idempotencyKey });
   },
   benefits: (customerId: string) => get<ApiRouletteBenefit[]>(`/roulette/benefits/${encodeURIComponent(customerId)}`),
   adminList: () => get<ApiRouletteCampaign[]>("/roulette/admin/campaigns"),
@@ -7940,6 +7965,11 @@ export const rouletteApi = {
   adminMetrics: (id: string) => get<ApiRouletteMetrics>(`/roulette/admin/campaigns/${id}/metrics`),
   adminCreatePrize: (campaignId: string, data: Record<string, unknown>) => post<ApiRoulettePrize>(`/roulette/admin/campaigns/${campaignId}/prizes`, data),
   adminUpdatePrize: (prizeId: string, data: Record<string, unknown>) => put<ApiRoulettePrize>(`/roulette/admin/prizes/${prizeId}`, data),
+  // CRUD real de segmentos da roleta; a aparência fica em display_config do segmento.
+  adminListSegments: (campaignId: string) => get<ApiRouletteSegment[]>(`/roulette/admin/campaigns/${campaignId}/segments`),
+  adminCreateSegment: (campaignId: string, data: Omit<ApiRouletteSegment, "id" | "campaign_id">) => post<ApiRouletteSegment>(`/roulette/admin/campaigns/${campaignId}/segments`, data),
+  adminUpdateSegment: (segmentId: string, data: Omit<ApiRouletteSegment, "id" | "campaign_id">) => put<ApiRouletteSegment>(`/roulette/admin/segments/${segmentId}`, data),
+  adminDeleteSegment: (segmentId: string) => del<void>(`/roulette/admin/segments/${segmentId}`),
 };
 
 // ─── Orders ───────────────────────────────────────────────────────────────────

@@ -18,7 +18,9 @@ from backend.schemas.roulette import (
     RouletteSpinIn,
     RouletteSpinOut,
     RouletteCampaignAdminIn, RouletteCampaignAdminOut,
-    RoulettePrizeAdminIn, RoulettePrizeAdminOut,
+    RoulettePrizeAdminIn, RoulettePrizeAdminOut, RouletteSegmentsAdminIn,
+    RouletteSegmentAdminIn, RouletteSegmentAdminOut,
+    RouletteSegmentPublicOut,
     RouletteCampaignMetricsOut,
 )
 from backend.services.roulette_service import RouletteService
@@ -45,13 +47,16 @@ def active_campaign(request: Request, db: Session = Depends(get_db)):
         result = RouletteService(db, _tenant_id(request, db)).public_campaign()
         campaign = result["campaign"]
         prizes = result["prizes"]
+        segments = result.get("segments", [])
         return RouletteCampaignPublicOut(
             id=campaign.id,
             name=campaign.name,
             popup_enabled=campaign.popup_enabled,
             popup_delay_seconds=campaign.popup_delay_seconds,
             popup_frequency_policy=campaign.popup_frequency_policy,
+            published_version=campaign.published_version,
             prizes=[RoulettePrizePublicOut.model_validate(prize) for prize in prizes],
+            segments=[RouletteSegmentPublicOut.model_validate(segment) for segment in segments],
         )
     except DomainError as exc:
         return err(exc)
@@ -65,7 +70,7 @@ def spin(
     authorization: str | None = Header(default=None),
     x_customer_phone: str | None = Header(default=None),
     x_customer_email: str | None = Header(default=None),
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=200, pattern=r"\S"),
 ):
     tenant_id = _tenant_id(request, db)
     customer = db.query(Customer).filter(
@@ -85,7 +90,7 @@ def spin(
     try:
         result = RouletteService(db, tenant_id).spin(
             customer_id=customer.id,
-            key=idempotency_key or "",
+            key=idempotency_key,
             campaign_id=body.campaign_id,
             session_id=body.session_id,
         )
@@ -153,7 +158,7 @@ def admin_update_campaign(campaign_id: str, body: RouletteCampaignAdminIn, actor
 @router.post("/admin/campaigns/{campaign_id}/publish", response_model=RouletteCampaignAdminOut)
 def admin_publish_campaign(campaign_id: str, actor: AuthorizedTenantActor = Depends(marketing_publish), db: Session = Depends(get_db)):
     try:
-        return RouletteCampaignAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).publish_campaign(campaign_id))
+        return RouletteCampaignAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).publish_campaign(campaign_id, admin_id=actor.user_id))
     except DomainError as exc:
         return err(exc)
 
@@ -161,7 +166,7 @@ def admin_publish_campaign(campaign_id: str, actor: AuthorizedTenantActor = Depe
 @router.post("/admin/campaigns/{campaign_id}/activate", response_model=RouletteCampaignAdminOut)
 def admin_activate_campaign(campaign_id: str, actor: AuthorizedTenantActor = Depends(marketing_publish), db: Session = Depends(get_db)):
     try:
-        return RouletteCampaignAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).activate_campaign(campaign_id))
+        return RouletteCampaignAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).activate_campaign(campaign_id, admin_id=actor.user_id))
     except DomainError as exc:
         return err(exc)
 
@@ -202,5 +207,46 @@ def admin_create_prize(campaign_id: str, body: RoulettePrizeAdminIn, actor: Auth
 def admin_update_prize(prize_id: str, body: RoulettePrizeAdminIn, actor: AuthorizedTenantActor = Depends(marketing_edit), db: Session = Depends(get_db)):
     try:
         return RoulettePrizeAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).update_prize(prize_id, body))
+    except DomainError as exc:
+        return err(exc)
+
+
+@router.get("/admin/campaigns/{campaign_id}/segments", response_model=list[RouletteSegmentAdminOut])
+def admin_list_segments(campaign_id: str, actor: AuthorizedTenantActor = Depends(marketing_view), db: Session = Depends(get_db)):
+    try:
+        return [RouletteSegmentAdminOut.model_validate(row) for row in RouletteAdminService(db, actor.tenant_id).list_segments(campaign_id)]
+    except DomainError as exc:
+        return err(exc)
+
+
+@router.post("/admin/campaigns/{campaign_id}/segments", response_model=RouletteSegmentAdminOut, status_code=201)
+def admin_create_segment(campaign_id: str, body: RouletteSegmentAdminIn, actor: AuthorizedTenantActor = Depends(marketing_edit), db: Session = Depends(get_db)):
+    try:
+        return RouletteSegmentAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).create_segment(campaign_id, body))
+    except DomainError as exc:
+        return err(exc)
+
+
+@router.put("/admin/segments/{segment_id}", response_model=RouletteSegmentAdminOut)
+def admin_update_segment(segment_id: str, body: RouletteSegmentAdminIn, actor: AuthorizedTenantActor = Depends(marketing_edit), db: Session = Depends(get_db)):
+    try:
+        return RouletteSegmentAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).update_segment(segment_id, body))
+    except DomainError as exc:
+        return err(exc)
+
+
+@router.delete("/admin/segments/{segment_id}")
+def admin_delete_segment(segment_id: str, actor: AuthorizedTenantActor = Depends(marketing_edit), db: Session = Depends(get_db)):
+    try:
+        RouletteAdminService(db, actor.tenant_id).delete_segment(segment_id)
+        return None
+    except DomainError as exc:
+        return err(exc)
+
+
+@router.put("/admin/campaigns/{campaign_id}/segments", response_model=list[RouletteSegmentAdminOut])
+def admin_replace_segments(campaign_id: str, body: RouletteSegmentsAdminIn, actor: AuthorizedTenantActor = Depends(marketing_edit), db: Session = Depends(get_db)):
+    try:
+        return [RouletteSegmentAdminOut.model_validate(row) for row in RouletteAdminService(db, actor.tenant_id).replace_segments(campaign_id, body.segments)]
     except DomainError as exc:
         return err(exc)

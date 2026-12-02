@@ -64,6 +64,89 @@ class RouletteCampaign(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, server_default="now()")
     updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow, server_default="now()")
 
+    published_version = Column(Integer, nullable=True)
+    published_at = Column(DateTime(timezone=True), nullable=True)
+    published_by_admin_id = Column(String, ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True)
+    publication_metadata = Column(JSONB, nullable=False, default=dict, server_default="{}")
+
+
+class RouletteCampaignVersion(Base):
+    """Immutable publication record for a roulette campaign configuration."""
+
+    __tablename__ = "roulette_campaign_versions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_roulette_campaign_versions_tenant_id"),
+        UniqueConstraint("tenant_id", "campaign_id", "version", name="uq_roulette_campaign_versions_number"),
+        ForeignKeyConstraint(
+            ["tenant_id", "campaign_id"],
+            ["roulette_campaigns.tenant_id", "roulette_campaigns.id"],
+            name="fk_roulette_campaign_versions_campaign",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_roulette_campaign_versions_tenant_campaign", "tenant_id", "campaign_id"),
+        CheckConstraint(
+            "status IN ('draft', 'published', 'retired')",
+            name="ck_roulette_campaign_versions_status",
+        ),
+        CheckConstraint("version > 0", name="ck_roulette_campaign_versions_version"),
+    )
+
+    id = Column(String, primary_key=True)
+    tenant_id = Column(String, ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False)
+    campaign_id = Column(String, nullable=False)
+    version = Column(Integer, nullable=False)
+    status = Column(String(20), nullable=False, default="draft", server_default="draft")
+    snapshot = Column(JSONB, nullable=False, default=dict, server_default="{}")
+    published_at = Column(DateTime(timezone=True), nullable=True)
+    published_by_admin_id = Column(String, ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, server_default="now()")
+
+
+class RouletteSegment(Base):
+    """Tenant-safe segment whose published weight controls outcome probability."""
+
+    __tablename__ = "roulette_segments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_roulette_segments_tenant_id"),
+        UniqueConstraint("tenant_id", "campaign_id", "position", name="uq_roulette_segments_position"),
+        ForeignKeyConstraint(
+            ["tenant_id", "campaign_id"],
+            ["roulette_campaigns.tenant_id", "roulette_campaigns.id"],
+            name="fk_roulette_segments_campaign",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "prize_id"],
+            ["roulette_prizes.tenant_id", "roulette_prizes.id"],
+            name="fk_roulette_segments_prize",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_roulette_segments_tenant_campaign_position", "tenant_id", "campaign_id", "position"),
+        CheckConstraint(
+            "segment_type IN ('prize', 'try_again', 'no_prize')",
+            name="ck_roulette_segments_type",
+        ),
+        CheckConstraint("position >= 0", name="ck_roulette_segments_position"),
+        CheckConstraint("probability_weight > 0", name="ck_roulette_segments_probability_weight"),
+        CheckConstraint(
+            "(segment_type = 'prize' AND prize_id IS NOT NULL) OR "
+            "(segment_type IN ('try_again', 'no_prize') AND prize_id IS NULL)",
+            name="ck_roulette_segments_outcome",
+        ),
+    )
+
+    id = Column(String, primary_key=True)
+    tenant_id = Column(String, ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False)
+    campaign_id = Column(String, nullable=False)
+    segment_type = Column(String(20), nullable=False)
+    position = Column(Integer, nullable=False)
+    probability_weight = Column(Numeric(12, 6), nullable=False, default=1, server_default="1")
+    prize_id = Column(String, nullable=True)
+    display_config = Column(JSONB, nullable=False, default=dict, server_default="{}")
+    active = Column(Boolean, nullable=False, default=True, server_default="true")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, server_default="now()")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow, server_default="now()")
+
 
 class RoulettePrize(Base):
     __tablename__ = "roulette_prizes"
@@ -131,6 +214,12 @@ class RouletteSpin(Base):
             name="fk_roulette_spins_prize",
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "segment_id"],
+            ["roulette_segments.tenant_id", "roulette_segments.id"],
+            name="fk_roulette_spins_segment",
+            ondelete="RESTRICT",
+        ),
         Index("ix_roulette_spins_tenant_customer_created", "tenant_id", "customer_id", "created_at"),
         CheckConstraint("status IN ('completed', 'rejected')", name="ck_roulette_spins_status"),
     )
@@ -140,6 +229,8 @@ class RouletteSpin(Base):
     campaign_id = Column(String, nullable=False)
     customer_id = Column(String, ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False)
     session_id = Column(String(120), nullable=True)
+    segment_id = Column(String, nullable=True)
+    outcome_snapshot = Column(JSONB, nullable=False, default=dict, server_default="{}")
     prize_id = Column(String, nullable=True)
     status = Column(String(20), nullable=False, default="completed", server_default="completed")
     idempotency_key_hash = Column(String(64), nullable=False)

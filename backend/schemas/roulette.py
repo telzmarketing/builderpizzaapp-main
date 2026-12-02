@@ -16,13 +16,27 @@ class RoulettePrizePublicOut(BaseModel):
     discount_value: Decimal | None = None
 
 
+class RouletteSegmentPublicOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    position: int = Field(ge=0)
+    segment_type: str = Field(pattern="^(prize|try_again|no_prize)$")
+    prize_id: str | None = None
+    probability_weight: Decimal = Field(gt=0, max_digits=12, decimal_places=6)
+    display_config: dict = Field(default_factory=dict)
+    active: bool = True
+
+
 class RouletteCampaignPublicOut(BaseModel):
     id: str
     name: str
     popup_enabled: bool
     popup_delay_seconds: int
     popup_frequency_policy: str
+    published_version: int | None = None
     prizes: list[RoulettePrizePublicOut]
+    segments: list["RouletteSegmentPublicOut"] = Field(default_factory=list)
 
 
 class RouletteSpinIn(BaseModel):
@@ -44,11 +58,18 @@ class RouletteBenefitOut(BaseModel):
     expires_at: datetime | None = None
     order_id: str | None = None
     order_item_id: str | None = None
+    segment_position: int | None = None
+    segment_type: str | None = None
 
 
 class RouletteSpinOut(BaseModel):
     spin_id: str
-    benefit: RouletteBenefitOut
+    outcome_type: str = Field(pattern="^(prize|try_again|no_prize)$")
+    # Historical spins predate persisted segments.
+    segment_id: str | None = None
+    segment_position: int | None = None
+    published_version: int | None = None
+    benefit: RouletteBenefitOut | None = None
 
 
 class RouletteCampaignAdminIn(BaseModel):
@@ -68,6 +89,29 @@ class RouletteCampaignAdminOut(RouletteCampaignPublicOut):
     ends_at: datetime | None = None
     max_spins_per_customer: int | None = None
     created_by_admin_id: str | None = None
+    published_version: int | None = None
+    published_at: datetime | None = None
+    published_by_admin_id: str | None = None
+    publication_metadata: dict = Field(default_factory=dict)
+    segments: list["RouletteSegmentAdminOut"] = Field(default_factory=list)
+
+
+class RouletteSegmentAdminIn(BaseModel):
+    segment_type: str = Field(pattern="^(prize|try_again|no_prize)$")
+    position: int = Field(ge=0)
+    probability_weight: Decimal = Field(default=1, gt=0, max_digits=12, decimal_places=6)
+    prize_id: str | None = Field(default=None, max_length=100)
+    display_config: dict = Field(default_factory=dict)
+    active: bool = True
+
+
+class RouletteSegmentAdminOut(RouletteSegmentAdminIn):
+    id: str
+    campaign_id: str
+
+
+class RouletteSegmentsAdminIn(BaseModel):
+    segments: list[RouletteSegmentAdminIn] = Field(default_factory=list)
 
 
 class RoulettePrizeAdminIn(BaseModel):

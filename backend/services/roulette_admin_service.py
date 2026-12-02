@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from backend.core.exceptions import DomainError
 from backend.models.product import Product
-from backend.models.roulette import RouletteCampaign, RoulettePrize
-from backend.schemas.roulette import RouletteCampaignAdminIn, RoulettePrizeAdminIn
+from backend.models.roulette import RouletteCampaign, RouletteCampaignVersion, RoulettePrize, RouletteSegment
+from backend.schemas.roulette import RouletteCampaignAdminIn, RoulettePrizeAdminIn, RouletteSegmentAdminIn
 
 
 class RouletteAdminService:
@@ -50,7 +50,12 @@ class RouletteAdminService:
             "popup_frequency_policy": row.popup_frequency_policy,
             "max_spins_per_customer": row.max_spins_per_customer,
             "created_by_admin_id": row.created_by_admin_id,
+            "published_version": row.published_version,
+            "published_at": row.published_at,
+            "published_by_admin_id": row.published_by_admin_id,
+            "publication_metadata": row.publication_metadata or {},
             "prizes": [cls._prize_dump(prize) for prize in (prizes or [])],
+            "segments": [cls._segment_dump(segment) for segment in getattr(row, "_roulette_segments", [])],
         }
 
     @staticmethod
@@ -67,6 +72,21 @@ class RouletteAdminService:
             "active": row.active,
         }
 
+    @staticmethod
+    def _segment_dump(row) -> dict:
+        return {
+            "id": row.id, "campaign_id": row.campaign_id, "segment_type": row.segment_type,
+            "position": row.position, "prize_id": row.prize_id,
+            "probability_weight": row.probability_weight,
+            "display_config": row.display_config or {}, "active": row.active,
+        }
+
+    def _segments(self, campaign_id: str) -> list[RouletteSegment]:
+        return self.db.query(RouletteSegment).filter(
+            RouletteSegment.tenant_id == self.tenant_id,
+            RouletteSegment.campaign_id == campaign_id,
+        ).order_by(RouletteSegment.position, RouletteSegment.id).all()
+
     def list_campaigns(self) -> list[dict]:
         rows = self.db.query(RouletteCampaign).filter(
             RouletteCampaign.tenant_id == self.tenant_id,
@@ -78,7 +98,11 @@ class RouletteAdminService:
         by_campaign = {}
         for prize in prizes:
             by_campaign.setdefault(prize.campaign_id, []).append(prize)
-        return [self._dump(row, by_campaign.get(row.id, [])) for row in rows]
+        result = []
+        for row in rows:
+            row._roulette_segments = self._segments(row.id)
+            result.append(self._dump(row, by_campaign.get(row.id, [])))
+        return result
 
     def get_campaign(self, campaign_id: str) -> dict:
         row = self._campaign(campaign_id)
@@ -86,6 +110,7 @@ class RouletteAdminService:
             RoulettePrize.tenant_id == self.tenant_id,
             RoulettePrize.campaign_id == row.id,
         ).order_by(RoulettePrize.created_at, RoulettePrize.id).all()
+        row._roulette_segments = self._segments(row.id)
         return self._dump(row, prizes)
 
     def create_campaign(self, body: RouletteCampaignAdminIn, admin_id: str) -> dict:
@@ -109,7 +134,7 @@ class RouletteAdminService:
         self.db.commit()
         return self.get_campaign(row.id)
 
-    def publish_campaign(self, campaign_id: str) -> dict:
+    def publish_campaign(self, campaign_id: str, admin_id: str | None = None) -> dict:
         row = self._campaign(campaign_id)
         query = self.db.query(RouletteCampaign).filter(
             RouletteCampaign.tenant_id == self.tenant_id,
@@ -123,16 +148,48 @@ class RouletteAdminService:
             RoulettePrize.campaign_id == row.id,
             RoulettePrize.active.is_(True),
         ).count()
-        if prizes == 0:
+        segments = self._segments(row.id)
+        if segments:
+            self._validate_segments(row.id, segments)
+            if not any(segment.active for segment in segments):
+                raise DomainError("A campanha precisa de ao menos um segmento ativo.", code="RouletteCampaignWithoutResults")
+        elif prizes == 0:
             raise DomainError("A campanha precisa de ao menos um premio ativo.", code="RouletteCampaignWithoutPrizes")
+        now = datetime.now(timezone.utc)
+        versions = self.db.query(RouletteCampaignVersion).filter(
+            RouletteCampaignVersion.tenant_id == self.tenant_id,
+            RouletteCampaignVersion.campaign_id == row.id,
+        ).all()
+        for version in versions:
+            if version.status == "published":
+                version.status = "retired"
+        next_version = max((version.version for version in versions), default=0) + 1
+        all_prizes = self.db.query(RoulettePrize).filter(
+            RoulettePrize.tenant_id == self.tenant_id,
+            RoulettePrize.campaign_id == row.id,
+        ).order_by(RoulettePrize.created_at, RoulettePrize.id).all()
+        snapshot = {
+            "campaign": {"id": row.id, "name": row.name, "popup_delay_seconds": row.popup_delay_seconds,
+                         "max_spins_per_customer": row.max_spins_per_customer},
+            "segments": [self._segment_dump(segment) for segment in segments],
+            "prizes": [self._prize_dump(prize) for prize in all_prizes],
+        }
+        self.db.add(RouletteCampaignVersion(
+            id=f"roulette-campaign-version-{uuid.uuid4().hex[:12]}", tenant_id=self.tenant_id,
+            campaign_id=row.id, version=next_version, status="published", snapshot=snapshot,
+            published_at=now, published_by_admin_id=admin_id,
+        ))
         row.status = "active"
-        row.updated_at = datetime.now(timezone.utc)
+        row.published_version = next_version
+        row.published_at = now
+        row.publication_metadata = {"version": next_version, "segment_count": len(segments), "result_count": prizes}
+        row.updated_at = now
         self.db.commit()
         return self.get_campaign(row.id)
 
-    def activate_campaign(self, campaign_id: str) -> dict:
+    def activate_campaign(self, campaign_id: str, admin_id: str | None = None) -> dict:
         """Activate a campaign without deleting or rewriting its history."""
-        return self.publish_campaign(campaign_id)
+        return self.publish_campaign(campaign_id, admin_id=admin_id)
 
     def deactivate_campaign(self, campaign_id: str) -> dict:
         row = self._campaign(campaign_id)
@@ -193,4 +250,81 @@ class RouletteAdminService:
         row.updated_at = datetime.now(timezone.utc)
         self.db.commit()
         return self._prize_dump(row)
+
+    def _validate_segments(self, campaign_id: str, segments: list[RouletteSegment]) -> None:
+        positions = [segment.position for segment in segments]
+        if len(positions) != len(set(positions)):
+            raise DomainError("As posicoes dos segmentos devem ser unicas.", code="RouletteSegmentPositionConflict")
+        for segment in segments:
+            if segment.segment_type not in {"prize", "try_again", "no_prize"}:
+                raise DomainError("Tipo de segmento invalido.", code="RouletteSegmentTypeInvalid")
+            if segment.segment_type == "prize":
+                if not segment.prize_id:
+                    raise DomainError("Segmento de premio exige um premio.", code="RouletteSegmentPrizeRequired")
+                prize = self.db.query(RoulettePrize).filter(
+                    RoulettePrize.tenant_id == self.tenant_id,
+                    RoulettePrize.campaign_id == campaign_id,
+                    RoulettePrize.id == segment.prize_id,
+                ).first()
+                if prize is None:
+                    raise DomainError("Premio do segmento nao pertence a campanha.", code="RouletteSegmentPrizeInvalid")
+                if not prize.active:
+                    raise DomainError("Segmento de premio exige um premio ativo.", code="RouletteSegmentPrizeInactive")
+            elif segment.prize_id:
+                raise DomainError("Segmento sem premio nao pode apontar para premio.", code="RouletteSegmentPrizeUnexpected")
+
+    def list_segments(self, campaign_id: str) -> list[dict]:
+        self._campaign(campaign_id)
+        return [self._segment_dump(row) for row in self._segments(campaign_id)]
+
+    def create_segment(self, campaign_id: str, body: RouletteSegmentAdminIn) -> dict:
+        self._campaign(campaign_id)
+        existing = self._segments(campaign_id)
+        if any(row.position == body.position for row in existing):
+            raise DomainError("A posicao do segmento ja esta ocupada.", code="RouletteSegmentPositionConflict")
+        row = RouletteSegment(
+            id=f"roulette-segment-{uuid.uuid4().hex[:12]}", tenant_id=self.tenant_id,
+            campaign_id=campaign_id, **body.model_dump(),
+        )
+        self._validate_segments(campaign_id, existing + [row])
+        self.db.add(row)
+        self.db.commit()
+        return self._segment_dump(row)
+
+    def update_segment(self, segment_id: str, body: RouletteSegmentAdminIn) -> dict:
+        row = self.db.query(RouletteSegment).filter(
+            RouletteSegment.tenant_id == self.tenant_id, RouletteSegment.id == segment_id,
+        ).first()
+        if row is None:
+            raise DomainError("Segmento da roleta nao encontrado.", code="RouletteSegmentNotFound")
+        for key, value in body.model_dump().items():
+            setattr(row, key, value)
+        self._validate_segments(row.campaign_id, self._segments(row.campaign_id))
+        row.updated_at = datetime.now(timezone.utc)
+        self.db.commit()
+        return self._segment_dump(row)
+
+    def delete_segment(self, segment_id: str) -> None:
+        row = self.db.query(RouletteSegment).filter(
+            RouletteSegment.tenant_id == self.tenant_id, RouletteSegment.id == segment_id,
+        ).first()
+        if row is None:
+            raise DomainError("Segmento da roleta nao encontrado.", code="RouletteSegmentNotFound")
+        self.db.delete(row)
+        self.db.commit()
+
+    def replace_segments(self, campaign_id: str, bodies: list[RouletteSegmentAdminIn]) -> list[dict]:
+        self._campaign(campaign_id)
+        rows = [RouletteSegment(
+            id=f"roulette-segment-{uuid.uuid4().hex[:12]}", tenant_id=self.tenant_id,
+            campaign_id=campaign_id, **body.model_dump(),
+        ) for body in bodies]
+        self._validate_segments(campaign_id, rows)
+        self.db.query(RouletteSegment).filter(
+            RouletteSegment.tenant_id == self.tenant_id,
+            RouletteSegment.campaign_id == campaign_id,
+        ).delete(synchronize_session=False)
+        self.db.add_all(rows)
+        self.db.commit()
+        return [self._segment_dump(row) for row in sorted(rows, key=lambda item: (item.position, item.id))]
 
