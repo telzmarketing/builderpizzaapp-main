@@ -158,6 +158,22 @@ def admin_publish_campaign(campaign_id: str, actor: AuthorizedTenantActor = Depe
         return err(exc)
 
 
+@router.post("/admin/campaigns/{campaign_id}/activate", response_model=RouletteCampaignAdminOut)
+def admin_activate_campaign(campaign_id: str, actor: AuthorizedTenantActor = Depends(marketing_publish), db: Session = Depends(get_db)):
+    try:
+        return RouletteCampaignAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).activate_campaign(campaign_id))
+    except DomainError as exc:
+        return err(exc)
+
+
+@router.post("/admin/campaigns/{campaign_id}/deactivate", response_model=RouletteCampaignAdminOut)
+def admin_deactivate_campaign(campaign_id: str, actor: AuthorizedTenantActor = Depends(marketing_edit), db: Session = Depends(get_db)):
+    try:
+        return RouletteCampaignAdminOut.model_validate(RouletteAdminService(db, actor.tenant_id).deactivate_campaign(campaign_id))
+    except DomainError as exc:
+        return err(exc)
+
+
 @router.get("/admin/campaigns/{campaign_id}/metrics", response_model=RouletteCampaignMetricsOut)
 def admin_campaign_metrics(campaign_id: str, actor: AuthorizedTenantActor = Depends(marketing_view), db: Session = Depends(get_db)):
     try:

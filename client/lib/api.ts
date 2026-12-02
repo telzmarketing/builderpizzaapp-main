@@ -7935,6 +7935,8 @@ export const rouletteApi = {
   adminCreate: (data: { name: string; popup_enabled: boolean; popup_delay_seconds: number; max_spins_per_customer?: number | null }) => post<ApiRouletteCampaign>("/roulette/admin/campaigns", data),
   adminUpdate: (id: string, data: Partial<ApiRouletteCampaign>) => put<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}`, data),
   adminPublish: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/publish`, {}),
+  adminActivate: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/activate`, {}),
+  adminDeactivate: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/deactivate`, {}),
   adminMetrics: (id: string) => get<ApiRouletteMetrics>(`/roulette/admin/campaigns/${id}/metrics`),
   adminCreatePrize: (campaignId: string, data: Record<string, unknown>) => post<ApiRoulettePrize>(`/roulette/admin/campaigns/${campaignId}/prizes`, data),
 };

@@ -130,6 +130,19 @@ class RouletteAdminService:
         self.db.commit()
         return self.get_campaign(row.id)
 
+    def activate_campaign(self, campaign_id: str) -> dict:
+        """Activate a campaign without deleting or rewriting its history."""
+        return self.publish_campaign(campaign_id)
+
+    def deactivate_campaign(self, campaign_id: str) -> dict:
+        row = self._campaign(campaign_id)
+        if row.status != "active":
+            return self.get_campaign(row.id)
+        row.status = "paused"
+        row.updated_at = datetime.now(timezone.utc)
+        self.db.commit()
+        return self.get_campaign(row.id)
+
     def list_prizes(self, campaign_id: str) -> list[dict]:
         self._campaign(campaign_id)
         rows = self.db.query(RoulettePrize).filter(

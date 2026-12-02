@@ -42,3 +42,16 @@ def test_phase8_metrics_are_tenant_scoped_and_committed_only():
     assert "RouletteCampaign.tenant_id == self.tenant_id" in source
     assert 'if redemption.status != "committed":' in source
     assert '"linked_orders"' in source
+
+
+def test_roulette_campaign_has_explicit_activation_controls():
+    service = _read("backend/services/roulette_admin_service.py")
+    routes = _read("backend/routes/roulette.py")
+    client = _read("client/lib/api.ts")
+    screen = _read("client/pages/admin/marketing/MarketingRoulette.tsx")
+    assert "def activate_campaign" in service
+    assert "def deactivate_campaign" in service
+    assert '"/admin/campaigns/{campaign_id}/activate"' in routes
+    assert '"/admin/campaigns/{campaign_id}/deactivate"' in routes
+    assert "adminActivate" in client and "adminDeactivate" in client
+    assert "Desativar" in screen and "Ativar" in screen
