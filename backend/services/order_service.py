@@ -548,6 +548,31 @@ class OrderService:
                     code="CustomerNotFound",
                 )
 
+        roulette_service = None
+        roulette_benefit = None
+        roulette_snapshot: dict | None = None
+        roulette_discount = 0.0
+        if payload.roulette_benefit_id:
+            if not payload.customer_id:
+                raise DomainError(
+                    "O benefício da roleta exige uma conta de cliente autenticada.",
+                    code="CustomerRequiredForRouletteBenefit",
+                )
+            if payload.coupon_code:
+                raise DomainError(
+                    "O benefício da roleta não pode ser combinado com cupom.",
+                    code="RouletteBenefitCouponConflict",
+                )
+            from backend.services.roulette_service import RouletteService
+            roulette_service = RouletteService(
+                self._db,
+                self._resource_context(self._orders_tenant_enabled).tenant_id,
+            )
+            roulette_benefit, roulette_snapshot = roulette_service.get_available_benefit(
+                benefit_id=payload.roulette_benefit_id,
+                customer_id=payload.customer_id,
+            )
+
         self._validate_strategic_commercial_rules(payload, strategic_commercial_contexts)
         from backend.services.store_operation_service import StoreOperationService
 
@@ -666,6 +691,20 @@ class OrderService:
             coupon_payload = coupon_result.model_dump()
             discount = coupon_result.discount_amount
             delivery_fee_final = coupon_result.delivery_fee_final
+        if roulette_snapshot and roulette_snapshot.get("prize_type") == "discount":
+            discount_type = roulette_snapshot.get("discount_type")
+            raw_value = roulette_snapshot.get("discount_value")
+            try:
+                value = Decimal(str(raw_value))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise DomainError("O desconto da roleta esta invalido.", code="RouletteDiscountInvalid") from exc
+            if value <= 0 or discount_type not in {"percentage", "fixed"}:
+                raise DomainError("O desconto da roleta esta invalido.", code="RouletteDiscountInvalid")
+            discount += float(min(
+                _money_decimal(subtotal, "Subtotal"),
+                (_money_decimal(subtotal, "Subtotal") * value / Decimal("100"))
+                if discount_type == "percentage" else value,
+            ).quantize(_CENT, rounding=ROUND_HALF_UP))
         if promotion_free_shipping:
             delivery_fee_final = 0.0
 
@@ -1670,6 +1709,22 @@ class OrderService:
                     code="CustomerNotFound",
                 )
 
+        roulette_service = None
+        roulette_benefit = None
+        roulette_snapshot: dict | None = None
+        roulette_discount = 0.0
+        if payload.roulette_benefit_id:
+            if not payload.customer_id:
+                raise DomainError("O beneficio da roleta exige uma conta de cliente autenticada.", code="CustomerRequiredForRouletteBenefit")
+            if payload.coupon_code:
+                raise DomainError("O beneficio da roleta nao pode ser combinado com cupom.", code="RouletteBenefitCouponConflict")
+            from backend.services.roulette_service import RouletteService
+            roulette_service = RouletteService(self._db, self._resource_context(self._orders_tenant_enabled).tenant_id)
+            roulette_benefit, roulette_snapshot = roulette_service.lock_benefit_for_order(
+                benefit_id=payload.roulette_benefit_id,
+                customer_id=payload.customer_id,
+            )
+
         self._validate_strategic_commercial_rules(payload, strategic_commercial_contexts)
         from backend.services.store_operation_service import StoreOperationService
 
@@ -1770,6 +1825,24 @@ class OrderService:
             delivery_fee_discount = coupon_result.delivery_fee_discount
             delivery_fee_final = coupon_result.delivery_fee_final
             free_shipping_applied = coupon_result.free_shipping_applied
+
+        if roulette_snapshot and roulette_snapshot.get("prize_type") == "discount":
+            discount_type = roulette_snapshot.get("discount_type")
+            raw_value = roulette_snapshot.get("discount_value")
+            try:
+                value = Decimal(str(raw_value))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise DomainError("O desconto da roleta está inválido.", code="RouletteDiscountInvalid") from exc
+            if value <= 0 or discount_type not in {"percentage", "fixed"}:
+                raise DomainError("O desconto da roleta está inválido.", code="RouletteDiscountInvalid")
+            roulette_discount = float(
+                min(
+                    _money_decimal(subtotal, "Subtotal"),
+                    (_money_decimal(subtotal, "Subtotal") * value / Decimal("100"))
+                    if discount_type == "percentage" else value,
+                ).quantize(_CENT, rounding=ROUND_HALF_UP)
+            )
+            discount += roulette_discount
 
         if promotion_free_shipping and shipping_fee > 0:
             delivery_fee_original = round(shipping_fee, 2)
@@ -2071,6 +2144,69 @@ class OrderService:
             self._db.flush()
             cmv_contexts.append(CmvOrderItemContext(order_item=gift_item))
 
+        roulette_order_item = None
+        if roulette_snapshot and roulette_snapshot.get("prize_type") == "product_gift":
+            product_id = roulette_snapshot.get("product_id")
+            product = self._tenant_query(Product, catalog=True).filter(
+                Product.id == product_id,
+                Product.active.is_(True),
+            ).first()
+            if product is None:
+                raise DomainError(
+                    "O produto do benefício da roleta não está disponível.",
+                    code="RouletteProductUnavailable",
+                )
+            configuration = roulette_snapshot.get("configuration") or {}
+            original_price = float(roulette_snapshot.get("original_price") or product.price or 0)
+            roulette_order_item = OrderItem(
+                id=str(uuid.uuid4()),
+                order_id=order.id,
+                product_id=product.id,
+                position=len(cmv_contexts),
+                quantity=int(roulette_snapshot.get("quantity") or 1),
+                selected_size=_clip_text(configuration.get("selected_size"), 50) or "Brinde",
+                selected_size_id=configuration.get("selected_size_id"),
+                flavor_division=int(configuration.get("flavor_division") or 1),
+                flavor_count=int(configuration.get("flavor_count") or 1),
+                selected_crust_type_id=configuration.get("selected_crust_type_id"),
+                selected_crust_type=_clip_text(configuration.get("selected_crust_type"), 100),
+                selected_border_id=configuration.get("selected_border_id"),
+                selected_border_name=_clip_text(configuration.get("selected_border_name"), 100),
+                selected_drink_variant_id=configuration.get("selected_drink_variant_id"),
+                selected_drink_variant=_clip_text(configuration.get("selected_drink_variant"), 100),
+                add_ons=list(configuration.get("add_ons") or []),
+                option_selections=list(configuration.get("option_selections") or []),
+                unit_price=0.0,
+                total_price=0.0,
+                standard_unit_price=original_price,
+                applied_unit_price=0.0,
+                original_price=original_price,
+                is_gift=True,
+                gift_reason="roulette",
+                notes=f"Benefício da Roleta da Sorte: {roulette_snapshot.get('name') or 'brinde'}",
+            )
+            self._own(roulette_order_item)
+            self._db.add(roulette_order_item)
+            self._db.flush()
+            cmv_contexts.append(CmvOrderItemContext(order_item=roulette_order_item))
+
+        if roulette_service and roulette_benefit and roulette_snapshot:
+            roulette_service.commit_order_redemption(
+                benefit=roulette_benefit,
+                order=order,
+                order_item=roulette_order_item,
+                payment_pending=not payment_approved,
+                effect_snapshot={
+                    "benefit_id": roulette_benefit.id,
+                    "prize_type": roulette_snapshot.get("prize_type"),
+                    "prize_name": roulette_snapshot.get("name"),
+                    "discount_amount": roulette_discount,
+                    "order_item_id": roulette_order_item.id if roulette_order_item else None,
+                    "customer_charge": 0.0 if roulette_order_item else None,
+                    "status_after_order": "reserved" if not payment_approved else "committed",
+                },
+            )
+
         for gift in promotion_gifts:
             gift_item = OrderItem(
                 id=str(uuid.uuid4()),
@@ -2151,7 +2287,9 @@ class OrderService:
             order_id=order.id,
             customer_name=payload.delivery.name,
             total=order.total,
-            items_count=sum(i.quantity for i in payload.items) + (gift_result.quantity if gift_result else 0),
+            items_count=sum(i.quantity for i in payload.items)
+            + (gift_result.quantity if gift_result else 0)
+            + (roulette_order_item.quantity if roulette_order_item else 0),
             delivery_city=payload.delivery.city,
             tenant_id=order.tenant_id,
         ))
@@ -2793,6 +2931,8 @@ class OrderService:
                 ),
                 reason=reason,
             )
+            from backend.services.roulette_service import RouletteService
+            RouletteService(self._db, order.tenant_id).release_order_redemption(order.id)
             self._db.flush()
             self._db.commit()
         except Exception:

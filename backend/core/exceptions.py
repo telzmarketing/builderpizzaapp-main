@@ -154,6 +154,28 @@ class IdempotencyConflict(DomainError):
     http_status = 409
 
 
+# ── Roulette ────────────────────────────────────────────────────────────────
+
+class RouletteNotAvailable(DomainError):
+    http_status = 404
+
+
+class RouletteConfigurationConflict(DomainError):
+    http_status = 409
+
+
+class RouletteLimitReached(DomainError):
+    http_status = 409
+
+
+class RoulettePrizeUnavailable(DomainError):
+    http_status = 409
+
+
+class RouletteCustomerRequired(DomainError):
+    http_status = 401
+
+
 class StrategicCapacityConflict(DomainError):
     http_status = 409
 

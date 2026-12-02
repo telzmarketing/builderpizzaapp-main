@@ -924,6 +924,9 @@ class PaymentService:
                         trusted_process_context(order.tenant_id, source=TenantSource.WEBHOOK),
                     )
                 inventory_service.reverse_order_sale(order.id)
+            if status in {PaymentStatus.cancelled, PaymentStatus.expired}:
+                from backend.services.roulette_service import RouletteService
+                RouletteService(self._db, order.tenant_id).release_order_redemption(order.id)
             sync_customer_order_metrics(self._db, order.customer_id, tenant_id=order.tenant_id)
 
         confirmation_requested = status == PaymentStatus.approved and (status_changed or legacy_paid_reconfirmation)

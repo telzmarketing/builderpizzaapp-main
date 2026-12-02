@@ -2911,6 +2911,7 @@ export interface CheckoutIn {
     scheduled_for?: string | null;
   };
   coupon_code?: string;
+  roulette_benefit_id?: string;
   discount_type?: "percentage" | "fixed" | null;
   discount_value?: number | null;
   customer_id?: string;
@@ -7866,6 +7867,76 @@ export const promotionsApi = {
     put<ApiPromotion>(`/promotions/${id}`, data),
 
   remove: (id: string) => del<void>(`/promotions/${id}`),
+};
+
+export interface ApiRoulettePrize {
+  id: string;
+  name: string;
+  prize_type: "product_gift" | "discount";
+  quantity: number;
+  product_id?: string | null;
+  discount_type?: "percentage" | "fixed" | null;
+  discount_value?: number | null;
+  campaign_id?: string;
+  probability_weight?: number;
+  max_uses?: number | null;
+  max_uses_per_customer?: number | null;
+  expires_in_days?: number | null;
+  eligibility_snapshot?: Record<string, unknown>;
+  configuration_snapshot?: Record<string, unknown>;
+  active: boolean;
+}
+
+export interface ApiRouletteCampaign {
+  id: string;
+  name: string;
+  status: "draft" | "active" | "paused" | "ended";
+  starts_at?: string | null;
+  ends_at?: string | null;
+  popup_enabled: boolean;
+  popup_delay_seconds: number;
+  popup_frequency_policy: string;
+  max_spins_per_customer?: number | null;
+  created_by_admin_id?: string | null;
+  prizes: ApiRoulettePrize[];
+}
+export interface ApiRouletteMetrics {
+  campaign_id: string; spins: number; rejected_spins: number; benefits: number;
+  available_benefits: number; reserved_benefits: number; redeemed_benefits: number;
+  expired_benefits: number; cancelled_benefits: number; redemptions: number;
+  committed_redemptions: number; released_redemptions: number; linked_orders: number;
+  discount_amount: string | number; gift_units: number;
+  prizes: Array<{ prize_id: string; prize_name: string; spins: number; benefits: number; redeemed_benefits: number; committed_redemptions: number }>;
+}
+
+export interface ApiRouletteBenefit {
+  id: string;
+  customer_id: string;
+  status: string;
+  prize_type: string;
+  prize_name: string;
+  product_id?: string | null;
+  quantity: number;
+  discount_type?: string | null;
+  discount_value?: number | null;
+  expires_at?: string | null;
+  order_id?: string | null;
+  order_item_id?: string | null;
+}
+
+export const rouletteApi = {
+  active: () => get<{ id: string; name: string; popup_enabled: boolean; popup_delay_seconds: number; popup_frequency_policy: string; prizes: ApiRoulettePrize[] }>("/roulette/active"),
+  spin: (customerId: string) => {
+    const key = crypto.randomUUID();
+    return request<{ spin_id: string; benefit: ApiRouletteBenefit }>("POST", "/roulette/spins", { customer_id: customerId, session_id: sessionStorage.getItem("session_id") }, { "Idempotency-Key": key });
+  },
+  benefits: (customerId: string) => get<ApiRouletteBenefit[]>(`/roulette/benefits/${encodeURIComponent(customerId)}`),
+  adminList: () => get<ApiRouletteCampaign[]>("/roulette/admin/campaigns"),
+  adminCreate: (data: { name: string; popup_enabled: boolean; popup_delay_seconds: number; max_spins_per_customer?: number | null }) => post<ApiRouletteCampaign>("/roulette/admin/campaigns", data),
+  adminUpdate: (id: string, data: Partial<ApiRouletteCampaign>) => put<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}`, data),
+  adminPublish: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/publish`, {}),
+  adminMetrics: (id: string) => get<ApiRouletteMetrics>(`/roulette/admin/campaigns/${id}/metrics`),
+  adminCreatePrize: (campaignId: string, data: Record<string, unknown>) => post<ApiRoulettePrize>(`/roulette/admin/campaigns/${campaignId}/prizes`, data),
 };
 
 // ─── Orders ───────────────────────────────────────────────────────────────────

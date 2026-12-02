@@ -85,6 +85,7 @@ from backend.models import (  # noqa: F401
     print_agent,
     marketplace_settlement,
     customer_review,
+    roulette,
 )
 
 config = context.config

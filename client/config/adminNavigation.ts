@@ -12,6 +12,7 @@ import {
   Eye,
   FileText,
   Gauge,
+  Gift,
   KanbanSquare,
   LayoutDashboard,
   LogIn,
@@ -138,6 +139,7 @@ const groups: Array<{ label: string; children: AdminNavigationItem[] }> = [
     label: "Marketing",
     children: [
       { path: "/painel/marketing", icon: TrendingUp, label: "Dashboard Marketing", exact: true, permissions: ["marketing"] },
+      { path: "/painel/marketing/roleta", icon: Gift, label: "Roleta da Sorte", permissions: ["marketing"] },
       { path: "/painel/marketing/campanhas-estrategicas", icon: Sparkles, label: "Campanhas Estratégicas", permissions: ["marketing"] },
       { path: "/painel/marketing-intelligence", icon: Brain, label: "Marketing Intelligence", exact: true, permissions: ["marketing", "relatorios"] },
       { path: "/painel/marketing/visitantes", icon: Eye, label: "Analise de Visitantes", permissions: ["marketing", "relatorios"] },

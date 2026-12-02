@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   Banknote,
@@ -198,6 +198,7 @@ function statusClass(state: PaymentState): string {
 
 export default function Checkout() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const {
     cart,
     cartSubtotal,
@@ -270,6 +271,7 @@ export default function Checkout() {
   const [couponGift, setCouponGift] = useState<ApiCouponGift | null>(null);
   const [couponMsg, setCouponMsg] = useState("");
   const [couponApplied, setCouponApplied] = useState(false);
+  const [rouletteBenefitId] = useState(() => searchParams.get("roulette_benefit_id") || "");
   const [shippingResult, setShippingResult] = useState<ApiShipping | null>(
     null,
   );
@@ -1106,6 +1108,7 @@ export default function Checkout() {
       ...(couponApplied && couponCode && !promotionBlocksCoupons
         ? { coupon_code: couponCode }
         : {}),
+      ...(rouletteBenefitId ? { roulette_benefit_id: rouletteBenefitId } : {}),
       ...(customer ? { customer_id: customer.id } : {}),
       ...(strategicOfferId ? { strategic_offer_id: strategicOfferId } : {}),
       ...(strategicOfferGroups.length

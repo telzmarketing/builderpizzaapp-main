@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { Menu, Search, ChevronRight, ChevronLeft, X, ShoppingCart, Bell, User, Tag, Heart, UtensilsCrossed, Plus, Check, Star } from "lucide-react";
+import { Menu, Search, ChevronRight, ChevronLeft, X, ShoppingCart, Bell, User, Tag, Gift, Heart, UtensilsCrossed, Plus, Check, Star } from "lucide-react";
 
 import { useApp } from "@/context/AppContext";
-import { categoriesApi, getProductLandingUrl, homeCatalogApi, isAssetUrl, resolveAssetUrl, resolveOptimizedAssetUrl, type ApiProductCategory } from "@/lib/api";
+import { categoriesApi, getProductLandingUrl, homeCatalogApi, isAssetUrl, resolveAssetUrl, resolveOptimizedAssetUrl, rouletteApi, type ApiProductCategory } from "@/lib/api";
 import { ALL_PRODUCTS_CATEGORY, getConfiguredHomeCatalogCategories, getHomeCatalogCategories, productMatchesConfiguredHomeCategory, productMatchesHomeCategory, type HomeCatalogCategory } from "@/lib/homeCatalog";
 import BottomNav from "@/components/BottomNav";
 import MoschettieriLogo from "@/components/MoschettieriLogo";
@@ -31,6 +31,7 @@ export default function Home() {
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [catalogCategories, setCatalogCategories] = useState<ApiProductCategory[]>([]);
+  const [roulettePopup, setRoulettePopup] = useState<{ name: string; delay: number } | null>(null);
 
   // Home catalog config
   const [homeConfig, setHomeConfig] = useState<{
@@ -59,6 +60,20 @@ export default function Home() {
     categoriesApi.list(true)
       .then(setCatalogCategories)
       .catch(() => setCatalogCategories([]));
+  }, []);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    rouletteApi.active().then((campaign) => {
+      if (!campaign.popup_enabled) return;
+      const key = `roulette:popup:shown:${campaign.id}`;
+      if (sessionStorage.getItem(key)) return;
+      timer = setTimeout(() => {
+        sessionStorage.setItem(key, "1");
+        setRoulettePopup({ name: campaign.name, delay: campaign.popup_delay_seconds });
+      }, Math.max(0, campaign.popup_delay_seconds) * 1000);
+    }).catch(() => {});
+    return () => { if (timer) clearTimeout(timer); };
   }, []);
 
   const todayDay = new Date().getDay(); // 0=Dom … 6=Sáb
@@ -254,6 +269,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-surface-01 to-surface-00">
+      {roulettePopup && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true"><div className="w-full max-w-sm rounded-3xl border border-gold/40 bg-brand-dark p-6 text-center shadow-2xl"><Gift className="mx-auto mb-3 text-gold" size={40} /><h2 className="text-2xl font-black text-cream">{roulettePopup.name}</h2><p className="mt-2 text-sm text-stone">Gire e ganhe benefícios exclusivos para o seu próximo pedido.</p><button onClick={() => { setRoulettePopup(null); navigate("/roleta"); }} className="mt-5 w-full rounded-full bg-gold px-4 py-3 font-black text-black">Jogar agora</button><button onClick={() => setRoulettePopup(null)} className="mt-3 text-sm text-stone hover:text-cream">Agora não</button></div></div>}
       {/* Search Overlay */}
       {searchOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 flex flex-col">
@@ -316,6 +332,7 @@ export default function Home() {
               {[
                 { icon: <UtensilsCrossed size={20} />, label: "Cardápio", path: "/cardapio" },
                 { icon: <Tag size={20} />, label: "Promoções", path: "/promocoes" },
+                { icon: <Gift size={20} />, label: "Roleta da Sorte", path: "/roleta" },
                 { icon: <ShoppingCart size={20} />, label: "Carrinho", path: "/cart" },
                 { icon: <Bell size={20} />, label: "Meus Pedidos", path: "/pedidos" },
                 { icon: <Tag size={20} />, label: "Cupons", path: "/cupons" },

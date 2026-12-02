@@ -1,4 +1,19 @@
 @tailwind base;
+
+.roulette-wheel {
+  --segment-count: 6;
+  position: relative;
+  width: min(82vw, 360px);
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  border: 10px solid #f59e0b;
+  background: conic-gradient(from -30deg, #f59e0b 0deg 60deg, #17212d 60deg 120deg, #f59e0b 120deg 180deg, #17212d 180deg 240deg, #f59e0b 240deg 300deg, #17212d 300deg 360deg);
+  box-shadow: 0 0 0 3px #78350f, 0 16px 45px rgba(0,0,0,.35);
+  transition: transform 3.2s cubic-bezier(.12,.72,.15,1);
+}
+.roulette-wheel.is-spinning { transform: rotate(1440deg); }
+.roulette-center { position: absolute; inset: 35%; display: grid; place-items: center; border-radius: 9999px; background: #07111f; border: 6px solid #f59e0b; }
+.roulette-segment { position: absolute; inset: 10% 10% 50%; transform: rotate(calc(var(--segment-index) * (360deg / var(--segment-count)))) translateY(-4%); transform-origin: 50% 100%; display: flex; align-items: flex-start; justify-content: center; text-align: center; padding: 10px 4px; font-size: clamp(10px, 2.5vw, 14px); font-weight: 800; color: white; }
 @tailwind components;
 @tailwind utilities;
 

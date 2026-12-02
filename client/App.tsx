@@ -476,6 +476,7 @@ const AdminBIMobile = lazy(() => import("./pages/admin/bi/BiMobile"));
 const AdminApps = lazy(() => import("./pages/admin/AdminApps"));
 const ExitPopup = lazy(() => import("./components/ExitPopup"));
 const MarketingDashboard = lazy(() => import("./pages/admin/marketing/MarketingDashboard"));
+const MarketingRoulette = lazy(() => import("./pages/admin/marketing/MarketingRoulette"));
 const MarketingIntelligence = lazy(() => import("./pages/admin/marketing/MarketingIntelligence"));
 const MarketingVisitantes = lazy(() => import("./pages/admin/marketing/MarketingVisitantes"));
 const MarketingLinks = lazy(() => import("./pages/admin/marketing/MarketingLinks"));
@@ -514,6 +515,7 @@ const Campanha = lazy(() => import("./pages/Campanha"));
 const StrategicCampaignLanding = lazy(() => import("./pages/StrategicCampaignLandingV2"));
 const PromocaoLanding = lazy(() => import("./pages/PromocaoLanding"));
 const Promocoes = lazy(() => import("./pages/Promocoes"));
+const Roleta = lazy(() => import("./pages/Roleta"));
 const Combo = lazy(() => import("./pages/Combo"));
 const Fidelidade = lazy(() => import("./pages/Fidelidade"));
 const Cupons = lazy(() => import("./pages/Cupons"));
@@ -579,6 +581,7 @@ function AppSurface({ platformSurface }: { platformSurface: boolean }) {
                 <Route path="/promocao/:slug" element={<PromocaoLanding />} />
                 <Route path="/combo/:slug" element={<Combo />} />
                 <Route path="/promocoes" element={<Promocoes />} />
+              <Route path="/roleta" element={<Roleta />} />
               </Route>
               <Route path="/cart" element={<Cart />} />
               <Route path="/checkout" element={<Checkout />} />
@@ -726,6 +729,7 @@ function AppSurface({ platformSurface }: { platformSurface: boolean }) {
                 <Route path="/painel/bi" element={<AdminBI />} />
                 {/* ── Marketing routes ── */}
                 <Route path="/painel/marketing" element={<MarketingDashboard />} />
+                <Route path="/painel/marketing/roleta" element={<MarketingRoulette />} />
                 <Route path="/painel/marketing-intelligence" element={<MarketingIntelligence />} />
                 <Route path="/painel/marketing/visitantes" element={<MarketingVisitantes />} />
                 <Route path="/painel/marketing/links" element={<MarketingLinks />} />

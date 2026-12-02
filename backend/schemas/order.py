@@ -82,6 +82,7 @@ class CheckoutIn(BaseModel):
     items: list[CartItemIn]
     delivery: DeliveryAddressIn
     coupon_code: Optional[str] = None
+    roulette_benefit_id: Optional[str] = Field(default=None, min_length=1, max_length=100)
     # Accepted by the shared payload so the protected manual-order route can
     # carry the operator discount through the canonical OrderService. Public
     # checkout rejects these values in the service unless explicitly allowed.
