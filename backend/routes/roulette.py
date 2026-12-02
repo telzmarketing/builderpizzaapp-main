@@ -48,13 +48,16 @@ def active_campaign(request: Request, db: Session = Depends(get_db)):
         campaign = result["campaign"]
         prizes = result["prizes"]
         segments = result.get("segments", [])
+        popup = result["popup_config"]
         return RouletteCampaignPublicOut(
             id=campaign.id,
             name=campaign.name,
-            popup_enabled=campaign.popup_enabled,
-            popup_delay_seconds=campaign.popup_delay_seconds,
-            popup_frequency_policy=campaign.popup_frequency_policy,
+            popup_enabled=popup["enabled"],
+            popup_delay_seconds=popup["delay_seconds"],
+            popup_frequency_policy=popup["frequency_policy"],
+            popup_config=popup,
             published_version=campaign.published_version,
+            visual_config=(campaign.publication_metadata or {}).get("visual_config", {}),
             prizes=[RoulettePrizePublicOut.model_validate(prize) for prize in prizes],
             segments=[RouletteSegmentPublicOut.model_validate(segment) for segment in segments],
         )

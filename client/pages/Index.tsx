@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { Menu, Search, ChevronRight, ChevronLeft, X, ShoppingCart, Bell, User, Tag, Gift, Heart, UtensilsCrossed, Plus, Check, Star } from "lucide-react";
 
 import { useApp } from "@/context/AppContext";
@@ -13,6 +13,9 @@ import BestSellerSeal from "@/components/BestSellerSeal";
 import { getProductCardAction } from "@/lib/productCardAction";
 import { trackEvent } from "@/lib/tracking";
 import PwaInstallButton from "@/components/PwaInstallButton";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { roulettePromotionConfig, roulettePopupStorage, roulettePromotionImageValid } from "@/lib/roulettePromotion";
+import type { ApiRoulettePromotionConfig } from "@/lib/api";
 
 const PIZZA_FALLBACKS = ["🍕", "🫓", "🧀", "🍅", "🌶️", "🍖", "🍄", "🫒", "🔥", "🥩", "🌿", "🫑"];
 
@@ -31,7 +34,11 @@ export default function Home() {
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [catalogCategories, setCatalogCategories] = useState<ApiProductCategory[]>([]);
-  const [roulettePopup, setRoulettePopup] = useState<{ name: string; delay: number } | null>(null);
+  const [roulettePopup, setRoulettePopup] = useState(false);
+  const [roulettePromotion, setRoulettePromotion] = useState<{ id: string; config: ApiRoulettePromotionConfig } | null>(null);
+  const [failedRouletteImage, setFailedRouletteImage] = useState("");
+  const rouletteShown = useRef(false);
+  const rouletteReadyAt = useRef(0);
 
   // Home catalog config
   const [homeConfig, setHomeConfig] = useState<{
@@ -63,18 +70,37 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    const enteredAt = Date.now();
     rouletteApi.active().then((campaign) => {
-      if (!campaign.popup_enabled) return;
-      const key = `roulette:popup:shown:${campaign.id}`;
-      if (sessionStorage.getItem(key)) return;
-      timer = setTimeout(() => {
-        sessionStorage.setItem(key, "1");
-        setRoulettePopup({ name: campaign.name, delay: campaign.popup_delay_seconds });
-      }, Math.max(0, campaign.popup_delay_seconds) * 1000);
+      if (cancelled) return;
+      const config = roulettePromotionConfig(campaign);
+      if (!config.enabled) return;
+      rouletteReadyAt.current = enteredAt + config.popup_delay_seconds * 1000;
+      setRoulettePromotion({ id: campaign.id, config });
     }).catch(() => {});
-    return () => { if (timer) clearTimeout(timer); };
+    return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (!roulettePromotion?.config.popup_enabled || menuOpen || searchOpen || rouletteShown.current) return;
+    const preference = roulettePopupStorage(roulettePromotion.id, roulettePromotion.config.popup_frequency_policy);
+    const alreadyShown = () => {
+      try { return preference && window[preference.storage].getItem(preference.key) === preference.value; }
+      catch { return false; }
+    };
+    if (alreadyShown()) return;
+    const timer = setTimeout(() => {
+      if (rouletteShown.current || alreadyShown()) return;
+      rouletteShown.current = true;
+      try { if (preference) window[preference.storage].setItem(preference.key, preference.value); } catch { /* Keep working when browser storage is unavailable. */ }
+      setRoulettePopup(true);
+    }, Math.max(0, rouletteReadyAt.current - Date.now()));
+    return () => clearTimeout(timer);
+  }, [roulettePromotion, menuOpen, searchOpen]);
+
+  const rouletteConfig = roulettePromotion?.config;
+  const rouletteImage = rouletteConfig?.image_url && roulettePromotionImageValid(rouletteConfig.image_url) && failedRouletteImage !== rouletteConfig.image_url ? resolveAssetUrl(rouletteConfig.image_url) : "";
 
   const todayDay = new Date().getDay(); // 0=Dom … 6=Sáb
   const now = new Date();
@@ -269,7 +295,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-surface-01 to-surface-00">
-      {roulettePopup && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true"><div className="w-full max-w-sm rounded-3xl border border-gold/40 bg-brand-dark p-6 text-center shadow-2xl"><Gift className="mx-auto mb-3 text-gold" size={40} /><h2 className="text-2xl font-black text-cream">{roulettePopup.name}</h2><p className="mt-2 text-sm text-stone">Gire e ganhe benefícios exclusivos para o seu próximo pedido.</p><button onClick={() => { setRoulettePopup(null); navigate("/roleta"); }} className="mt-5 w-full rounded-full bg-gold px-4 py-3 font-black text-black">Jogar agora</button><button onClick={() => setRoulettePopup(null)} className="mt-3 text-sm text-stone hover:text-cream">Agora não</button></div></div>}
+      {rouletteConfig && <Dialog open={roulettePopup} onOpenChange={setRoulettePopup}><DialogContent className="max-w-sm overflow-hidden rounded-3xl border-gold/40 bg-brand-dark p-0 text-center text-cream"><div>{rouletteImage && <img src={rouletteImage} alt="" className="aspect-video w-full object-cover" onError={() => setFailedRouletteImage(rouletteConfig.image_url)} />}<div className="p-6"><Gift className="mx-auto mb-3 text-gold" size={40} /><DialogTitle className="text-2xl font-black">{rouletteConfig.title}</DialogTitle><DialogDescription className="mt-2 whitespace-pre-line text-sm text-stone">{rouletteConfig.text}</DialogDescription><Link to="/roleta" onClick={() => setRoulettePopup(false)} className="mt-5 block w-full rounded-full bg-gold px-4 py-3 font-black text-black">{rouletteConfig.cta_label}</Link><button onClick={() => setRoulettePopup(false)} className="mt-3 text-sm text-stone hover:text-cream">Agora não</button></div></div></DialogContent></Dialog>}
       {/* Search Overlay */}
       {searchOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 flex flex-col">
@@ -375,6 +401,8 @@ export default function Home() {
         <StoreStatusBanner delayMs={1800} />
       </div>
 
+      {rouletteConfig?.banner_enabled && <section className="mx-auto w-full max-w-sm px-4 pt-4 lg:max-w-4xl lg:px-8" aria-label="Divulgação da Roleta da Sorte"><Link to="/roleta" className="block overflow-hidden rounded-2xl border border-gold/40 bg-brand-dark text-cream focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold">{rouletteImage && <img src={rouletteImage} alt="" className="aspect-[3/1] w-full object-cover" loading="lazy" onError={() => setFailedRouletteImage(rouletteConfig.image_url)} />}<div className="p-5"><h2 className="flex items-center gap-2 text-xl font-black"><Gift size={22} className="shrink-0 text-gold" />{rouletteConfig.title}</h2><p className="mt-2 whitespace-pre-line text-sm text-stone">{rouletteConfig.text}</p><span className="mt-4 inline-flex rounded-full bg-gold px-5 py-2 font-bold text-black">{rouletteConfig.cta_label}</span></div></Link></section>}
+
       {homeConfig.showPromotions && (
         <div className="px-4 lg:px-8 pt-4 pb-3">
           <div className="max-w-sm lg:max-w-4xl mx-auto">
@@ -478,6 +506,23 @@ export default function Home() {
           <p className="text-stone text-xs lg:text-sm">{sectionSubtitle}</p>
           <h2 className="text-xl lg:text-3xl font-bold text-cream mt-0.5">{sectionTitle}</h2>
         </div>
+
+        {rouletteConfig?.banner_enabled && (
+          <Link
+            to={rouletteConfig.target_route || "/roleta"}
+            className="mb-5 block overflow-hidden rounded-2xl border border-gold/40 bg-gradient-to-r from-[#152337] to-[#0b1421] text-left shadow-lg transition-transform hover:scale-[1.01]"
+          >
+            <div className="flex min-h-28 items-stretch">
+              {rouletteImage && <img src={rouletteImage} alt="" className="w-28 shrink-0 object-cover" />}
+              <div className="flex flex-1 flex-col justify-center px-4 py-4">
+                <span className="text-xs font-bold uppercase tracking-widest text-gold">Roleta da Sorte</span>
+                <strong className="mt-1 text-lg font-black text-cream">{rouletteConfig.title}</strong>
+                <span className="mt-1 text-sm text-stone">{rouletteConfig.text}</span>
+                <span className="mt-3 inline-flex w-fit rounded-full bg-gold px-4 py-1.5 text-xs font-black text-black">{rouletteConfig.cta_label}</span>
+              </div>
+            </div>
+          </Link>
+        )}
 
         {/* Category Pills */}
         <div className="flex items-center flex-nowrap gap-2 mb-5 overflow-x-auto pb-1 scrollbar-hide -mx-4 px-4 lg:mx-0 lg:px-0 lg:flex-wrap">

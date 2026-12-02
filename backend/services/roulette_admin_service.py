@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 from backend.core.exceptions import DomainError
 from backend.models.product import Product
 from backend.models.roulette import RouletteCampaign, RouletteCampaignVersion, RoulettePrize, RouletteSegment
-from backend.schemas.roulette import RouletteCampaignAdminIn, RoulettePrizeAdminIn, RouletteSegmentAdminIn
+from backend.schemas.roulette import (
+    RouletteCampaignAdminIn, RoulettePrizeAdminIn, RoulettePrizeAdminOut,
+    RouletteSegmentAdminIn, RouletteSegmentAdminOut,
+    RoulettePopupConfig,
+)
+from backend.services.roulette_coupon_service import RouletteCouponService
 
 
 class RouletteAdminService:
@@ -26,6 +31,34 @@ class RouletteAdminService:
         if row is None:
             raise DomainError("Campanha da roleta nao encontrada.", code="RouletteCampaignNotFound")
         return row
+
+    @staticmethod
+    def _popup_config(row: RouletteCampaign) -> RoulettePopupConfig:
+        return RoulettePopupConfig.model_validate({
+            **((row.publication_metadata or {}).get("popup_config") or {}),
+            "enabled": row.popup_enabled, "delay_seconds": row.popup_delay_seconds,
+            "frequency_policy": row.popup_frequency_policy,
+        })
+
+    @classmethod
+    def _campaign_values(cls, body: RouletteCampaignAdminIn, row: RouletteCampaign | None = None) -> dict:
+        values = body.model_dump(exclude={"popup_config", "publication_metadata"}, exclude_unset=row is not None)
+        metadata = dict(row.publication_metadata or {}) if row is not None else {}
+        if "publication_metadata" in body.model_fields_set:
+            metadata.update(body.publication_metadata)
+        raw = {
+            **(metadata.get("popup_config") or {}),
+            "enabled": values.get("popup_enabled", row.popup_enabled if row is not None else body.popup_enabled),
+            "delay_seconds": values.get("popup_delay_seconds", row.popup_delay_seconds if row is not None else body.popup_delay_seconds),
+            "frequency_policy": values.get("popup_frequency_policy", row.popup_frequency_policy if row is not None else body.popup_frequency_policy),
+        }
+        if body.popup_config is not None:
+            raw.update(body.popup_config.model_dump(exclude_unset=True))
+        popup = RoulettePopupConfig.model_validate(raw)
+        metadata["popup_config"] = popup.model_dump(exclude={"enabled", "delay_seconds", "frequency_policy"})
+        values.update(popup_enabled=popup.enabled, popup_delay_seconds=popup.delay_seconds,
+                      popup_frequency_policy=popup.frequency_policy, publication_metadata=metadata)
+        return values
 
     def _validate_campaign(self, body: RouletteCampaignAdminIn, *, campaign_id: str | None = None) -> None:
         if body.ends_at and body.starts_at and body.ends_at <= body.starts_at:
@@ -54,6 +87,8 @@ class RouletteAdminService:
             "published_at": row.published_at,
             "published_by_admin_id": row.published_by_admin_id,
             "publication_metadata": row.publication_metadata or {},
+            "visual_config": (row.publication_metadata or {}).get("visual_config", {}),
+            "popup_config": cls._popup_config(row).model_dump(),
             "prizes": [cls._prize_dump(prize) for prize in (prizes or [])],
             "segments": [cls._segment_dump(segment) for segment in getattr(row, "_roulette_segments", [])],
         }
@@ -63,6 +98,7 @@ class RouletteAdminService:
         return {
             "id": row.id, "name": row.name, "prize_type": row.prize_type,
             "quantity": row.quantity, "product_id": row.product_id,
+            "coupon_id": row.coupon_id,
             "discount_type": row.discount_type, "discount_value": row.discount_value,
             "campaign_id": row.campaign_id, "probability_weight": row.probability_weight,
             "max_uses": row.max_uses, "max_uses_per_customer": row.max_uses_per_customer,
@@ -119,7 +155,7 @@ class RouletteAdminService:
             id=f"roulette-campaign-{uuid.uuid4().hex[:12]}",
             tenant_id=self.tenant_id,
             created_by_admin_id=admin_id,
-            **body.model_dump(),
+            **self._campaign_values(body),
         )
         self.db.add(row)
         self.db.commit()
@@ -128,7 +164,7 @@ class RouletteAdminService:
     def update_campaign(self, campaign_id: str, body: RouletteCampaignAdminIn) -> dict:
         row = self._campaign(campaign_id)
         self._validate_campaign(body, campaign_id=row.id)
-        for key, value in body.model_dump().items():
+        for key, value in self._campaign_values(body, row).items():
             setattr(row, key, value)
         row.updated_at = datetime.now(timezone.utc)
         self.db.commit()
@@ -155,6 +191,17 @@ class RouletteAdminService:
                 raise DomainError("A campanha precisa de ao menos um segmento ativo.", code="RouletteCampaignWithoutResults")
         elif prizes == 0:
             raise DomainError("A campanha precisa de ao menos um premio ativo.", code="RouletteCampaignWithoutPrizes")
+        all_prizes = self.db.query(RoulettePrize).filter(
+            RoulettePrize.tenant_id == self.tenant_id,
+            RoulettePrize.campaign_id == row.id,
+        ).order_by(RoulettePrize.created_at, RoulettePrize.id).all()
+        published_prizes = []
+        for prize in all_prizes:
+            prize_data = self._prize_dump(prize)
+            if prize.active and prize.prize_type == "coupon":
+                self._validate_prize(row.id, RoulettePrizeAdminIn.model_validate(prize_data))
+                prize_data["coupon_snapshot"] = RouletteCouponService(self.db, self.tenant_id).snapshot(prize.coupon_id)
+            published_prizes.append(RoulettePrizeAdminOut.model_validate(prize_data).model_dump(mode="json"))
         now = datetime.now(timezone.utc)
         versions = self.db.query(RouletteCampaignVersion).filter(
             RouletteCampaignVersion.tenant_id == self.tenant_id,
@@ -164,15 +211,13 @@ class RouletteAdminService:
             if version.status == "published":
                 version.status = "retired"
         next_version = max((version.version for version in versions), default=0) + 1
-        all_prizes = self.db.query(RoulettePrize).filter(
-            RoulettePrize.tenant_id == self.tenant_id,
-            RoulettePrize.campaign_id == row.id,
-        ).order_by(RoulettePrize.created_at, RoulettePrize.id).all()
         snapshot = {
             "campaign": {"id": row.id, "name": row.name, "popup_delay_seconds": row.popup_delay_seconds,
+                         "popup_enabled": row.popup_enabled, "popup_frequency_policy": row.popup_frequency_policy,
                          "max_spins_per_customer": row.max_spins_per_customer},
-            "segments": [self._segment_dump(segment) for segment in segments],
-            "prizes": [self._prize_dump(prize) for prize in all_prizes],
+            "popup_config": self._popup_config(row).model_dump(mode="json"),
+            "segments": [RouletteSegmentAdminOut.model_validate(self._segment_dump(segment)).model_dump(mode="json") for segment in segments],
+            "prizes": published_prizes,
         }
         self.db.add(RouletteCampaignVersion(
             id=f"roulette-campaign-version-{uuid.uuid4().hex[:12]}", tenant_id=self.tenant_id,
@@ -182,7 +227,8 @@ class RouletteAdminService:
         row.status = "active"
         row.published_version = next_version
         row.published_at = now
-        row.publication_metadata = {"version": next_version, "segment_count": len(segments), "result_count": prizes}
+        row.publication_metadata = {**(row.publication_metadata or {}), "version": next_version,
+                                    "segment_count": len(segments), "result_count": prizes}
         row.updated_at = now
         self.db.commit()
         return self.get_campaign(row.id)
@@ -210,6 +256,13 @@ class RouletteAdminService:
 
     def _validate_prize(self, campaign_id: str, body: RoulettePrizeAdminIn) -> None:
         self._campaign(campaign_id)
+        if body.prize_type == "coupon":
+            if not body.coupon_id or body.product_id or body.discount_type or body.discount_value is not None or body.quantity != 1:
+                raise DomainError("Prêmio de cupom exige um cupom existente e não aceita produto ou desconto manual.", code="RoulettePrizeConfigurationInvalid")
+            RouletteCouponService(self.db, self.tenant_id).available(body.coupon_id)
+            return
+        if body.coupon_id:
+            raise DomainError("Somente prêmio de cupom pode referenciar um cupom.", code="RoulettePrizeConfigurationInvalid")
         if body.prize_type == "product_gift":
             if not body.product_id or body.discount_type or body.discount_value is not None:
                 raise DomainError("Brinde exige produto e nao aceita desconto.", code="RoulettePrizeConfigurationInvalid")

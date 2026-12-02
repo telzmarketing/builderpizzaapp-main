@@ -158,9 +158,13 @@ class RoulettePrize(Base):
             name="fk_roulette_prizes_campaign",
             ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "coupon_id"], ["coupons.tenant_id", "coupons.id"],
+            name="fk_roulette_prizes_coupon", ondelete="RESTRICT",
+        ),
         Index("ix_roulette_prizes_tenant_campaign", "tenant_id", "campaign_id"),
         CheckConstraint(
-            "prize_type IN ('product_gift', 'discount')",
+            "prize_type IN ('product_gift', 'discount', 'coupon')",
             name="ck_roulette_prizes_type",
         ),
         CheckConstraint("probability_weight > 0", name="ck_roulette_prizes_probability_weight"),
@@ -171,8 +175,9 @@ class RoulettePrize(Base):
             name="ck_roulette_prizes_max_uses_per_customer",
         ),
         CheckConstraint(
-            "(prize_type = 'product_gift' AND product_id IS NOT NULL AND discount_type IS NULL AND discount_value IS NULL) "
-            "OR (prize_type = 'discount' AND product_id IS NULL AND discount_type IN ('percentage', 'fixed') AND discount_value > 0)",
+            "(prize_type = 'product_gift' AND product_id IS NOT NULL AND coupon_id IS NULL AND discount_type IS NULL AND discount_value IS NULL) "
+            "OR (prize_type = 'discount' AND product_id IS NULL AND coupon_id IS NULL AND discount_type IN ('percentage', 'fixed') AND discount_value > 0) "
+            "OR (prize_type = 'coupon' AND coupon_id IS NOT NULL AND product_id IS NULL AND discount_type IS NULL AND discount_value IS NULL)",
             name="ck_roulette_prizes_effect",
         ),
     )
@@ -187,6 +192,7 @@ class RoulettePrize(Base):
     max_uses = Column(Integer, nullable=True)
     max_uses_per_customer = Column(Integer, nullable=True)
     product_id = Column(String, ForeignKey("products.id", ondelete="RESTRICT"), nullable=True)
+    coupon_id = Column(String, nullable=True)
     discount_type = Column(String(20), nullable=True)
     discount_value = Column(Numeric(20, 2), nullable=True)
     expires_in_days = Column(Integer, nullable=True)

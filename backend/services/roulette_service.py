@@ -22,8 +22,9 @@ from backend.models.roulette import (
     RouletteSegment, RouletteSpin,
 )
 from backend.models.order import Order, OrderItem
-from backend.schemas.roulette import RoulettePrizeAdminOut, RouletteSegmentPublicOut, RouletteSpinOut
+from backend.schemas.roulette import RoulettePopupConfig, RoulettePrizeAdminOut, RouletteSegmentPublicOut, RouletteSpinOut
 from backend.services.idempotency_service import IdempotencyService
+from backend.services.roulette_coupon_service import RouletteCouponService
 
 
 class RouletteService:
@@ -92,13 +93,35 @@ class RouletteService:
                 segment["segment_type"] == "prize" and not valid_prize
             ) or (segment["segment_type"] != "prize" and prize_id is not None):
                 raise RouletteConfigurationConflict("Um segmento publicado possui referência inválida.")
+        for prize in prizes.values():
+            if prize["prize_type"] == "coupon":
+                RouletteCouponService(self.db, self.tenant_id).validate_snapshot(prize["coupon_snapshot"], prize["coupon_id"])
         return segments, prizes
 
     def public_campaign(self) -> dict:
         campaign = self._active_campaign()
         segments, prizes = self._published_configuration(campaign)
+        version = self.db.query(RouletteCampaignVersion).filter(
+            RouletteCampaignVersion.tenant_id == self.tenant_id,
+            RouletteCampaignVersion.campaign_id == campaign.id,
+            RouletteCampaignVersion.version == campaign.published_version,
+        ).first()
+        published = version.snapshot or {}
+        legacy = published.get("campaign") or {}
+        raw_popup = published.get("popup_config")
+        if raw_popup is None:
+            raw_popup = {
+                "enabled": legacy.get("popup_enabled", campaign.popup_enabled),
+                "delay_seconds": legacy.get("popup_delay_seconds", campaign.popup_delay_seconds),
+                "frequency_policy": legacy.get("popup_frequency_policy", campaign.popup_frequency_policy),
+            }
+        try:
+            popup = RoulettePopupConfig.model_validate(raw_popup)
+        except ValidationError as exc:
+            raise RouletteConfigurationConflict("A configuração publicada do popup é inválida.") from exc
         referenced = {segment["prize_id"] for segment in segments if segment["segment_type"] == "prize"}
-        return {"campaign": campaign, "prizes": [prizes[key] for key in sorted(referenced)], "segments": segments}
+        return {"campaign": campaign, "prizes": [prizes[key] for key in sorted(referenced)],
+                "segments": segments, "popup_config": popup.model_dump()}
 
     @staticmethod
     def _hash_key(value: str) -> str:
@@ -108,6 +131,13 @@ class RouletteService:
         now = datetime.now(timezone.utc)
         available: dict[str, dict] = {}
         for prize in prizes.values():
+            if prize["prize_type"] == "coupon":
+                try:
+                    RouletteCouponService(self.db, self.tenant_id).available(
+                        prize["coupon_id"], customer_id=customer_id, frozen=prize["coupon_snapshot"],
+                    )
+                except (RoulettePrizeUnavailable, RouletteConfigurationConflict):
+                    continue
             total_used = self.db.query(RouletteBenefit.id).filter(
                 RouletteBenefit.tenant_id == self.tenant_id,
                 RouletteBenefit.prize_id == prize["id"],
@@ -153,6 +183,10 @@ class RouletteService:
             "prize_type": snapshot["prize_type"],
             "prize_name": snapshot["name"],
             "product_id": snapshot.get("product_id"),
+            "source_prize_type": snapshot.get("source_prize_type"),
+            "coupon_id": snapshot.get("coupon_id"),
+            "coupon_code": snapshot.get("coupon_code"),
+            "coupon_min_order_value": (snapshot.get("coupon_snapshot") or {}).get("min_order_value"),
             "quantity": snapshot["quantity"],
             "discount_type": snapshot.get("discount_type"),
             "discount_value": snapshot.get("discount_value"),
@@ -270,6 +304,21 @@ class RouletteService:
                     "eligibility": prize["eligibility_snapshot"],
                     "segment_position": segment["position"], "segment_type": segment["segment_type"],
                 }
+                if prize["prize_type"] == "coupon":
+                    adapter = RouletteCouponService(self.db, self.tenant_id)
+                    frozen = adapter.validate_snapshot(prize["coupon_snapshot"], prize["coupon_id"])
+                    adapter.available(prize["coupon_id"], customer_id=customer_id, frozen=frozen)
+                    # Preserve checkout's established discount contract, plus source identity.
+                    snapshot.update({
+                        "prize_type": "discount", "source_prize_type": "coupon",
+                        "coupon_id": prize["coupon_id"], "coupon_code": frozen["code"],
+                        "coupon_snapshot": frozen, "discount_type": frozen["coupon_type"],
+                        "discount_value": frozen["discount_value"],
+                    })
+                    end = frozen.get("ends_at") or frozen.get("expiry_date")
+                    if end:
+                        coupon_end = datetime.fromisoformat(end)
+                        expires_at = min(expires_at, coupon_end) if expires_at else coupon_end
                 benefit = RouletteBenefit(
                     id=str(uuid.uuid4()), tenant_id=self.tenant_id, customer_id=customer_id,
                     spin_id=spin.id, prize_id=prize["id"], status="available",
@@ -311,7 +360,7 @@ class RouletteService:
         if benefit is None:
             raise RouletteNotAvailable("Benefício da roleta não encontrado para este cliente.")
         now = datetime.now(timezone.utc)
-        if benefit.expires_at and benefit.expires_at <= now:
+        if benefit.expires_at and self._as_utc(benefit.expires_at) <= now:
             if benefit.status in {"available", "reserved"}:
                 benefit.status = "expired"
             raise RouletteNotAvailable("O benefício da roleta expirou.")
@@ -320,6 +369,7 @@ class RouletteService:
         snapshot = benefit.benefit_snapshot or {}
         if snapshot.get("prize_type") not in {"product_gift", "discount"}:
             raise RouletteConfigurationConflict("O tipo do benefício da roleta é inválido.")
+        self._validate_coupon_benefit(snapshot, customer_id)
         return benefit, snapshot
 
     def get_available_benefit(self, *, benefit_id: str, customer_id: str) -> tuple[RouletteBenefit, dict]:
@@ -332,14 +382,25 @@ class RouletteService:
         if benefit is None:
             raise RouletteNotAvailable("Beneficio da roleta nao encontrado para este cliente.")
         now = datetime.now(timezone.utc)
-        if benefit.expires_at and benefit.expires_at <= now:
+        if benefit.expires_at and self._as_utc(benefit.expires_at) <= now:
             raise RouletteNotAvailable("O beneficio da roleta expirou.")
         if benefit.status != "available":
             raise RouletteLimitReached("O beneficio da roleta ja foi reservado ou utilizado.")
         snapshot = benefit.benefit_snapshot or {}
         if snapshot.get("prize_type") not in {"product_gift", "discount"}:
             raise RouletteConfigurationConflict("O tipo do beneficio da roleta e invalido.")
+        self._validate_coupon_benefit(snapshot, customer_id)
         return benefit, snapshot
+
+    @staticmethod
+    def _as_utc(value: datetime) -> datetime:
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+    def _validate_coupon_benefit(self, snapshot: dict, customer_id: str) -> None:
+        if snapshot.get("source_prize_type") == "coupon":
+            adapter = RouletteCouponService(self.db, self.tenant_id)
+            adapter.validate_snapshot(snapshot.get("coupon_snapshot") or {}, snapshot.get("coupon_id"))
+            adapter.available(snapshot["coupon_id"], customer_id=customer_id, frozen=snapshot["coupon_snapshot"])
 
     def commit_order_redemption(
         self,
@@ -352,6 +413,36 @@ class RouletteService:
     ) -> RouletteRedemption:
         from backend.models.roulette import RouletteRedemption
 
+        snapshot = benefit.benefit_snapshot or {}
+        if snapshot.get("source_prize_type") == "coupon":
+            from backend.models.coupon import CouponUsage
+
+            if order.tenant_id != self.tenant_id or benefit.tenant_id != self.tenant_id or order.customer_id != benefit.customer_id:
+                raise RouletteConfigurationConflict("O resgate do cupom deve pertencer à loja e ao cliente do benefício.")
+            existing = self.db.query(RouletteRedemption).filter(
+                RouletteRedemption.tenant_id == self.tenant_id,
+                RouletteRedemption.benefit_id == benefit.id,
+            ).with_for_update().first()
+            if existing is not None:
+                if existing.order_id == order.id and existing.status in {"reserved", "committed"}:
+                    return existing
+                raise RouletteLimitReached("Benefício de cupom já vinculado a outro pedido.")
+            if benefit.status != "available":
+                raise RouletteLimitReached("Benefício de cupom já reservado ou utilizado.")
+            coupon = RouletteCouponService(self.db, self.tenant_id).validate_redemption(
+                snapshot["coupon_snapshot"], snapshot["coupon_id"],
+                customer_id=benefit.customer_id, subtotal=float(order.subtotal),
+            )
+            if order.coupon_id and order.coupon_id != coupon.id:
+                raise RouletteConfigurationConflict("O benefício da roleta não pode ser combinado com outro cupom.")
+            order.coupon_id = coupon.id
+            self.db.add(CouponUsage(
+                id=str(uuid.uuid4()), coupon_id=coupon.id, customer_id=benefit.customer_id,
+                phone=order.delivery_phone, order_id=order.id,
+            ))
+            coupon.used_count = (coupon.used_count or 0) + 1
+            effect_snapshot = {**effect_snapshot, "coupon_id": coupon.id, "coupon_code": snapshot["coupon_code"],
+                               "source_prize_type": "coupon", "coupon_snapshot": snapshot["coupon_snapshot"]}
         status = "reserved" if payment_pending else "committed"
         benefit.status = "reserved" if payment_pending else "redeemed"
         benefit.order_id = order.id
@@ -386,6 +477,23 @@ class RouletteService:
                 RouletteBenefit.id == redemption.benefit_id,
             ).with_for_update().first()
             if benefit and benefit.status == "reserved":
+                effect = redemption.effect_snapshot or {}
+                coupon_id = effect.get("coupon_id")
+                if coupon_id:
+                    from backend.models.coupon import Coupon, CouponUsage
+
+                    usage = self.db.query(CouponUsage).filter(
+                        CouponUsage.coupon_id == coupon_id,
+                        CouponUsage.order_id == order_id,
+                    ).with_for_update().first()
+                    if usage is not None:
+                        self.db.delete(usage)
+                        coupon = self.db.query(Coupon).filter(
+                            Coupon.tenant_id == self.tenant_id,
+                            Coupon.id == coupon_id,
+                        ).with_for_update().first()
+                        if coupon is not None and (coupon.used_count or 0) > 0:
+                            coupon.used_count -= 1
                 benefit.status = "available"
                 benefit.order_id = None
                 benefit.order_item_id = None

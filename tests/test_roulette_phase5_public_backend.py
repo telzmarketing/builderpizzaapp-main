@@ -47,7 +47,7 @@ def db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     # Clone DDL rather than changing application column types or global compilers.
     metadata = MetaData()
-    for name in ("tenants", "admin_users", "products", "orders", "order_items"):
+    for name in ("tenants", "admin_users", "products", "orders", "order_items", "coupons"):
         Table(name, metadata, Column("id", String, primary_key=True), Column("tenant_id", String))
     for model in MODELS:
         table = model.__table__.to_metadata(metadata)

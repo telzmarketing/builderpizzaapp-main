@@ -7872,9 +7872,11 @@ export const promotionsApi = {
 export interface ApiRoulettePrize {
   id: string;
   name: string;
-  prize_type: "product_gift" | "discount";
+  prize_type: "product_gift" | "discount" | "coupon";
   quantity: number;
   product_id?: string | null;
+  coupon_id?: string | null;
+  coupon_snapshot?: Record<string, unknown> | null;
   discount_type?: "percentage" | "fixed" | null;
   discount_value?: number | null;
   campaign_id?: string;
@@ -7901,6 +7903,35 @@ export interface ApiRouletteSegment {
 
 export type ApiRoulettePublicSegment = Omit<ApiRouletteSegment, "campaign_id">;
 
+export interface ApiRoulettePromotionConfig {
+  enabled: boolean;
+  banner_enabled: boolean;
+  image_url: string;
+  title: string;
+  text: string;
+  cta_label: string;
+  popup_enabled: boolean;
+  popup_delay_seconds: number;
+  popup_frequency_policy: "once_per_session" | "once_per_day" | "every_visit";
+  target_route?: string;
+}
+export interface ApiRoulettePopupConfig {
+  enabled: boolean;
+  image_url: string | null;
+  title: string;
+  text: string;
+  cta_text: string;
+  delay_seconds: number;
+  frequency_policy: "once_per_session";
+  target_route: string;
+}
+export interface ApiRouletteVisualConfig {
+  title?: string;
+  button?: string;
+  accent?: string;
+  storefront?: Partial<ApiRoulettePromotionConfig>;
+}
+
 export interface ApiRouletteCampaign {
   id: string;
   name: string;
@@ -7910,6 +7941,9 @@ export interface ApiRouletteCampaign {
   popup_enabled: boolean;
   popup_delay_seconds: number;
   popup_frequency_policy: string;
+  visual_config?: ApiRouletteVisualConfig;
+  popup_config?: ApiRoulettePopupConfig;
+  publication_metadata?: Record<string, unknown>;
   max_spins_per_customer?: number | null;
   created_by_admin_id?: string | null;
   prizes: ApiRoulettePrize[];
@@ -7939,6 +7973,10 @@ export interface ApiRouletteBenefit {
   order_item_id?: string | null;
   segment_position?: number | null;
   segment_type?: ApiRouletteSegmentType | null;
+  source_prize_type?: string | null;
+  coupon_id?: string | null;
+  coupon_code?: string | null;
+  coupon_min_order_value?: number | string | null;
 }
 
 export interface ApiRouletteSpin {
@@ -7950,7 +7988,7 @@ export interface ApiRouletteSpin {
 }
 
 export const rouletteApi = {
-  active: () => get<{ id: string; name: string; popup_enabled: boolean; popup_delay_seconds: number; popup_frequency_policy: string; prizes: ApiRoulettePrize[]; segments?: ApiRoulettePublicSegment[] }>("/roulette/active"),
+  active: () => get<{ id: string; name: string; popup_enabled: boolean; popup_delay_seconds: number; popup_frequency_policy: string; popup_config?: ApiRoulettePopupConfig; visual_config?: ApiRouletteVisualConfig; prizes: ApiRoulettePrize[]; segments?: ApiRoulettePublicSegment[] }>("/roulette/active"),
   spin: (customerId: string, idempotencyKey: string = crypto.randomUUID(), campaignId?: string) => {
     if (!idempotencyKey.trim()) throw new Error("A chave de idempotência do giro é obrigatória.");
     return request<ApiRouletteSpin>("POST", "/roulette/spins", { customer_id: customerId, session_id: sessionStorage.getItem("session_id"), ...(campaignId ? { campaign_id: campaignId } : {}) }, { "Idempotency-Key": idempotencyKey });
@@ -7958,7 +7996,7 @@ export const rouletteApi = {
   benefits: (customerId: string) => get<ApiRouletteBenefit[]>(`/roulette/benefits/${encodeURIComponent(customerId)}`),
   adminList: () => get<ApiRouletteCampaign[]>("/roulette/admin/campaigns"),
   adminCreate: (data: { name: string; popup_enabled: boolean; popup_delay_seconds: number; max_spins_per_customer?: number | null }) => post<ApiRouletteCampaign>("/roulette/admin/campaigns", data),
-  adminUpdate: (id: string, data: Partial<ApiRouletteCampaign>) => put<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}`, data),
+  adminUpdate: (id: string, data: Omit<Partial<ApiRouletteCampaign>, "popup_config"> & { publication_metadata?: Record<string, unknown>; popup_config?: Record<string, unknown> }) => put<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}`, data),
   adminPublish: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/publish`, {}),
   adminActivate: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/activate`, {}),
   adminDeactivate: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/deactivate`, {}),

@@ -1,19 +1,39 @@
 @tailwind base;
 
-.roulette-wheel {
+.roulette-shell {
   --segment-count: 6;
+  --roulette-spin-duration: 5600ms;
+  --roulette-spin-easing: cubic-bezier(.08, .72, .12, 1);
   position: relative;
   width: min(82vw, 360px);
+  max-width: 100%;
+  margin-inline: auto;
+  isolation: isolate;
+}
+.roulette-shell--admin { width: 100%; max-width: 360px; }
+.roulette-wheel {
+  position: relative;
+  width: 100%;
   aspect-ratio: 1;
   border-radius: 9999px;
   border: 10px solid #f59e0b;
+  overflow: hidden;
   background: conic-gradient(from -30deg, #f59e0b 0deg 60deg, #17212d 60deg 120deg, #f59e0b 120deg 180deg, #17212d 180deg 240deg, #f59e0b 240deg 300deg, #17212d 300deg 360deg);
   box-shadow: 0 0 0 3px #78350f, 0 16px 45px rgba(0,0,0,.35);
-  transition: transform 3.2s cubic-bezier(.12,.72,.15,1);
+  transition: transform var(--roulette-spin-duration) var(--roulette-spin-easing);
 }
-.roulette-wheel.is-spinning { transform: rotate(1440deg); }
-.roulette-center { position: absolute; inset: 35%; display: grid; place-items: center; border-radius: 9999px; background: #07111f; border: 6px solid #f59e0b; }
-.roulette-segment { position: absolute; inset: 10% 10% 50%; transform: rotate(calc(var(--segment-index) * (360deg / var(--segment-count)))) translateY(-4%); transform-origin: 50% 100%; display: flex; align-items: flex-start; justify-content: center; text-align: center; padding: 10px 4px; font-size: clamp(10px, 2.5vw, 14px); font-weight: 800; color: white; }
+.roulette-wheel::after { content: ""; position: absolute; inset: 0; z-index: 3; border-radius: inherit; box-shadow: inset 0 0 0 2px #ffd978, inset 0 0 20px #0005; pointer-events: none; }
+.roulette-pointer { position: absolute; top: -9px; left: 50%; z-index: 5; transform: translateX(-50%); width: 0; height: 0; border-inline: 13px solid transparent; border-top: 28px solid #fff4d4; filter: drop-shadow(0 2px 2px #78350f); pointer-events: none; }
+.roulette-dividers { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
+.roulette-center { position: absolute; inset: 34%; z-index: 4; display: grid; place-items: center; padding: 5%; border-radius: 9999px; background: radial-gradient(circle at 35% 25%, #1b2939, #07111f 75%); border: 5px solid #f59e0b; box-shadow: 0 3px 10px #0008, inset 0 0 0 1px #ffe2a2; pointer-events: none; }
+.roulette-center .roulette-brand { width: 100%; min-width: 0; font-size: clamp(8px, 2.1vw, 12px); }
+.roulette-center .roulette-brand img { width: 100%; max-width: 100%; height: auto; max-height: 64px; object-fit: contain; }
+.roulette-segment { position: absolute; inset: 0; z-index: 2; transform: rotate(calc(var(--segment-index) * (360deg / var(--segment-count)))); pointer-events: none; background: transparent; }
+.roulette-segment-label { position: absolute; top: 7%; left: 50%; transform: translateX(-50%); width: min(30%, calc(160% / var(--segment-count))); max-height: 27%; overflow: hidden; color: #fff; background: transparent; text-align: center; font-size: clamp(9px, 2.6vw, 13px); line-height: 1.15; font-weight: 800; overflow-wrap: anywhere; text-wrap: balance; text-shadow: 0 1px 3px #000b; }
+.roulette-segment-icon { display: block; margin-bottom: .2em; font-size: 1.4em; line-height: 1.1; }
+@media (prefers-reduced-motion: reduce) {
+  .roulette-shell { --roulette-spin-duration: 0ms; }
+}
 @tailwind components;
 @tailwind utilities;
 

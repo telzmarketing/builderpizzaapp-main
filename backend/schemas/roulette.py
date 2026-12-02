@@ -1,7 +1,50 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
+from urllib.parse import unquote, urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class RoulettePopupConfig(BaseModel):
+    """Store popup content plus the canonical campaign display controls."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    image_url: str | None = Field(default=None, max_length=2048)
+    title: str = Field(default="Roleta da Sorte", min_length=1, max_length=200)
+    text: str = Field(default="Gire e ganhe benefícios exclusivos!", max_length=2000)
+    cta_text: str = Field(default="Girar roleta", min_length=1, max_length=100,
+                          validation_alias=AliasChoices("cta_text", "cta", "button_text"))
+    delay_seconds: int = Field(default=5, ge=0, le=86400)
+    frequency_policy: Literal["once_per_session"] = "once_per_session"
+    enabled: bool = True
+    target_route: str = Field(default="/roleta", min_length=1, max_length=500)
+
+    @field_validator("image_url")
+    @classmethod
+    def safe_image_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if any(ord(char) < 32 or char == "\\" for char in value):
+            raise ValueError("Imagem deve usar HTTP(S) ou um caminho local da loja.")
+        parsed = urlsplit(value)
+        if parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username and not parsed.password:
+            return value
+        if not parsed.scheme and not parsed.netloc and value.startswith("/") and not unquote(value).startswith("//"):
+            return value
+        raise ValueError("Imagem deve usar HTTP(S) ou um caminho local da loja.")
+
+    @field_validator("target_route")
+    @classmethod
+    def store_route_only(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        decoded = unquote(value)
+        if parsed.scheme or parsed.netloc or not value.startswith("/") or decoded.startswith("//") or any(
+            ord(char) < 32 or char == "\\" for char in decoded
+        ):
+            raise ValueError("O destino do popup deve ser uma rota interna da loja.")
+        return value
 
 
 class RoulettePrizePublicOut(BaseModel):
@@ -12,6 +55,7 @@ class RoulettePrizePublicOut(BaseModel):
     prize_type: str
     quantity: int
     product_id: str | None = None
+    coupon_id: str | None = None
     discount_type: str | None = None
     discount_value: Decimal | None = None
 
@@ -35,6 +79,8 @@ class RouletteCampaignPublicOut(BaseModel):
     popup_delay_seconds: int
     popup_frequency_policy: str
     published_version: int | None = None
+    visual_config: dict = Field(default_factory=dict)
+    popup_config: RoulettePopupConfig = Field(default_factory=RoulettePopupConfig)
     prizes: list[RoulettePrizePublicOut]
     segments: list["RouletteSegmentPublicOut"] = Field(default_factory=list)
 
@@ -52,6 +98,10 @@ class RouletteBenefitOut(BaseModel):
     prize_type: str
     prize_name: str
     product_id: str | None = None
+    source_prize_type: str | None = None
+    coupon_id: str | None = None
+    coupon_code: str | None = None
+    coupon_min_order_value: Decimal | None = None
     quantity: int
     discount_type: str | None = None
     discount_value: Decimal | None = None
@@ -81,6 +131,24 @@ class RouletteCampaignAdminIn(BaseModel):
     popup_delay_seconds: int = Field(default=5, ge=0, le=86400)
     popup_frequency_policy: str = Field(default="once_per_session", pattern="^once_per_session$")
     max_spins_per_customer: int | None = Field(default=None, gt=0)
+    publication_metadata: dict = Field(default_factory=dict)
+    popup_config: RoulettePopupConfig | None = None
+
+    @field_validator("publication_metadata")
+    @classmethod
+    def validate_popup_metadata(cls, value: dict) -> dict:
+        if value.get("popup_config") is not None:
+            RoulettePopupConfig.model_validate(value["popup_config"])
+        return value
+
+    @model_validator(mode="after")
+    def consistent_popup_controls(self):
+        if self.popup_config is not None:
+            for canonical, nested in (("popup_enabled", "enabled"), ("popup_delay_seconds", "delay_seconds"),
+                                      ("popup_frequency_policy", "frequency_policy")):
+                if canonical in self.model_fields_set and nested in self.popup_config.model_fields_set and getattr(self, canonical) != getattr(self.popup_config, nested):
+                    raise ValueError(f"{canonical} conflita com popup_config.{nested}.")
+        return self
 
 
 class RouletteCampaignAdminOut(RouletteCampaignPublicOut):
@@ -116,12 +184,13 @@ class RouletteSegmentsAdminIn(BaseModel):
 
 class RoulettePrizeAdminIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    prize_type: str = Field(pattern="^(product_gift|discount)$")
+    prize_type: str = Field(pattern="^(product_gift|discount|coupon)$")
     probability_weight: Decimal = Field(gt=0, max_digits=12, decimal_places=6)
     quantity: int = Field(default=1, gt=0)
     max_uses: int | None = Field(default=None, gt=0)
     max_uses_per_customer: int | None = Field(default=None, gt=0)
     product_id: str | None = Field(default=None, max_length=100)
+    coupon_id: str | None = Field(default=None, min_length=1, max_length=100)
     discount_type: str | None = Field(default=None, pattern="^(percentage|fixed)$")
     discount_value: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=2)
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
@@ -138,6 +207,7 @@ class RoulettePrizeAdminOut(RoulettePrizePublicOut):
     expires_in_days: int | None = None
     eligibility_snapshot: dict = Field(default_factory=dict)
     configuration_snapshot: dict = Field(default_factory=dict)
+    coupon_snapshot: dict = Field(default_factory=dict)
     active: bool
 
 
