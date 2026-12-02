@@ -7939,6 +7939,7 @@ export const rouletteApi = {
   adminDeactivate: (id: string) => post<ApiRouletteCampaign>(`/roulette/admin/campaigns/${id}/deactivate`, {}),
   adminMetrics: (id: string) => get<ApiRouletteMetrics>(`/roulette/admin/campaigns/${id}/metrics`),
   adminCreatePrize: (campaignId: string, data: Record<string, unknown>) => post<ApiRoulettePrize>(`/roulette/admin/campaigns/${campaignId}/prizes`, data),
+  adminUpdatePrize: (prizeId: string, data: Record<string, unknown>) => put<ApiRoulettePrize>(`/roulette/admin/prizes/${prizeId}`, data),
 };
 
 // ─── Orders ───────────────────────────────────────────────────────────────────
