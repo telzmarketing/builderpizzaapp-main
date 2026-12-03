@@ -7987,7 +7987,14 @@ export interface ApiRouletteSpin {
   benefit: ApiRouletteBenefit | null;
 }
 
+export type ApiRouletteGiftSource = Pick<ApiProduct, "id" | "name" | "active" | "product_type">;
+export interface ApiRoulettePrizeSources {
+  gifts: ApiRouletteGiftSource[];
+  coupons: ApiCoupon[];
+}
+
 export const rouletteApi = {
+  adminPrizeSources: () => get<ApiRoulettePrizeSources>("/roulette/admin/prize-sources"),
   active: () => get<{ id: string; name: string; popup_enabled: boolean; popup_delay_seconds: number; popup_frequency_policy: string; popup_config?: ApiRoulettePopupConfig; visual_config?: ApiRouletteVisualConfig; prizes: ApiRoulettePrize[]; segments?: ApiRoulettePublicSegment[] }>("/roulette/active"),
   spin: (customerId: string, idempotencyKey: string = crypto.randomUUID(), campaignId?: string) => {
     if (!idempotencyKey.trim()) throw new Error("A chave de idempotência do giro é obrigatória.");

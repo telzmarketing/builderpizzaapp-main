@@ -42,6 +42,67 @@ TENANT = "coupon-tenant"
 CUSTOMER = "coupon-customer"
 
 
+def test_prize_sources_are_tenant_scoped_and_include_only_active_gift_products(db):
+    coupon(db)
+    coupon(db, id="foreign-coupon", code="FOREIGN", tenant_id="foreign")
+    coupon(db, id="unowned-coupon", code="UNOWNED", tenant_id=None)
+    coupon(db, id="inactive-coupon", code="INACTIVE", active=False)
+    for product_id, tenant, kind, active in [
+        ("gift", TENANT, "brinde", True), ("inactive-gift", TENANT, "brinde", False),
+        ("foreign-gift", "foreign", "brinde", True), ("unowned-gift", None, "brinde", True),
+        ("regular-pizza", TENANT, "pizza", True),
+    ]:
+        db.add(Product(id=product_id, tenant_id=tenant, name=product_id, description="", price=0,
+                       product_type=kind, active=active))
+    db.commit()
+    from backend.routes.roulette import admin_prize_sources
+    result = admin_prize_sources(actor=SimpleNamespace(tenant_id=TENANT), db=db)
+    assert [row.id for row in result.gifts] == ["gift"]
+    assert {row.id for row in result.coupons} == {"coupon", "inactive-coupon"}
+    assert set(result.gifts[0].model_dump()) == {"id", "name", "active", "product_type"}
+    assert result.coupons[0].coupon_type in ("percentage", "fixed")
+    assert RouletteAdminService(db, "empty-tenant").prize_sources() == {"gifts": [], "coupons": []}
+
+
+def test_marketing_reader_can_load_prize_sources_without_cardapio_permission(db, monkeypatch):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from backend.core import rbac_authorization
+    from backend.models.membership import TenantMembership
+    from backend.models.rbac import Role, RbacModule, RbacPermission, RolePermission, UserPermission
+    from backend.routes import products, roulette
+
+    for model in (Role, RbacModule, RbacPermission, RolePermission, TenantMembership, UserPermission):
+        model.__table__.create(db.bind, checkfirst=True)
+    db.add_all([
+        Role(id="marketing-role", tenant_id=TENANT, name="Marketing"),
+        RbacModule(id="marketing-module", key="marketing", name="Marketing"),
+        RbacModule(id="catalog-module", key="cardapio", name="Cardapio"),
+        RbacPermission(id="view-permission", key="view", name="Ver"),
+        RolePermission(id="marketing-view", tenant_id=TENANT, role_id="marketing-role",
+                       module_id="marketing-module", permission_id="view-permission", allowed=True),
+    ])
+    db.commit()
+    context = TenantContext(tenant_id=TENANT, source=TenantSource.JOB)
+    monkeypatch.setattr(rbac_authorization, "resolve_panel_tenant_context", lambda *args: context)
+    admin = SimpleNamespace(id="marketing-user", role_id="marketing-role", name="Marketing")
+    monkeypatch.setattr(products, "_require_admin", lambda *args: admin)
+    request = Request({"type": "http", "headers": []})
+    with pytest.raises(HTTPException) as failure:
+        products._require_catalog_admin(request, db)
+    assert failure.value.status_code == 403
+    actor = roulette.marketing_view(request=request, db=db, admin=admin)
+    assert roulette.admin_prize_sources(actor=actor, db=db).gifts == []
+    route = next(route for route in roulette.router.routes if route.path == "/roulette/admin/prize-sources")
+    assert any(dependency.call is roulette.marketing_view for dependency in route.dependant.dependencies)
+    grant = db.get(RolePermission, "marketing-view")
+    grant.allowed = False
+    db.commit()
+    with pytest.raises(HTTPException) as failure:
+        roulette.marketing_view(request=request, db=db, admin=admin)
+    assert failure.value.status_code == 403
+
+
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")

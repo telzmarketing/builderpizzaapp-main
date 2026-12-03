@@ -4,6 +4,20 @@ from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from backend.schemas.coupon import CouponOut
+
+
+class RouletteGiftSourceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    active: bool
+    product_type: str
+
+
+class RoulettePrizeSourcesOut(BaseModel):
+    gifts: list[RouletteGiftSourceOut]
+    coupons: list[CouponOut]
 
 
 class RoulettePopupConfig(BaseModel):

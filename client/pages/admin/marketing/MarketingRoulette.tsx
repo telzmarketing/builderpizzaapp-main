@@ -23,11 +23,9 @@ import MoschettieriLogo from "@/components/MoschettieriLogo";
 import ImageUpload from "@/components/admin/ImageUpload";
 import { roulettePromotionConfig, roulettePromotionImageValid, roulettePromotionUpdate } from "@/lib/roulettePromotion";
 import {
-  productsApi,
-  couponsApi,
   rouletteApi,
   type ApiCoupon,
-  type ApiProduct,
+  type ApiRouletteGiftSource,
   type ApiRouletteCampaign,
   type ApiRouletteMetrics,
   type ApiRoulettePrize,
@@ -188,7 +186,7 @@ function PrizeEditor({
   onCancel,
 }: {
   campaignId: string;
-  products: ApiProduct[];
+  products: ApiRouletteGiftSource[];
   coupons: ApiCoupon[];
   sourcesLoading: boolean;
   sourceError: string;
@@ -644,10 +642,11 @@ function StorefrontPromotionEditor({ campaign, onSaved }: { campaign: ApiRoulett
 
 export default function MarketingRoulette() {
   const [campaigns, setCampaigns] = useState<ApiRouletteCampaign[]>([]);
-  const [products, setProducts] = useState<ApiProduct[]>([]);
+  const [products, setProducts] = useState<ApiRouletteGiftSource[]>([]);
   const [coupons, setCoupons] = useState<ApiCoupon[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(true);
   const [sourceError, setSourceError] = useState("");
+  const sourceRequest = useRef(0);
   const simulationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [metrics, setMetrics] = useState<Record<string, ApiRouletteMetrics>>(
     {},
@@ -742,7 +741,23 @@ export default function MarketingRoulette() {
         : makeSegments(item.prizes),
     }));
   };
+  const loadSources = async () => {
+    const request = ++sourceRequest.current;
+    setSourcesLoading(true);
+    setSourceError("");
+    try {
+      const data = await rouletteApi.adminPrizeSources();
+      if (request !== sourceRequest.current) return;
+      setProducts(data.gifts);
+      setCoupons(data.coupons);
+    } catch (error) {
+      if (request === sourceRequest.current) setSourceError(`Não foi possível carregar brindes e cupons: ${error instanceof Error ? error.message : "falha na API"}`);
+    } finally {
+      if (request === sourceRequest.current) setSourcesLoading(false);
+    }
+  };
   const load = () => {
+    void loadSources();
     setLoading(true);
     setError("");
     rouletteApi
@@ -767,25 +782,8 @@ export default function MarketingRoulette() {
   };
   useEffect(() => {
     load();
-    let cancelled = false;
-    Promise.allSettled([productsApi.listGifts(), couponsApi.list()]).then(
-      ([giftsResult, couponsResult]) => {
-        if (cancelled) return;
-        if (giftsResult.status === "fulfilled") setProducts(giftsResult.value);
-        if (couponsResult.status === "fulfilled")
-          setCoupons(couponsResult.value);
-        if (
-          giftsResult.status === "rejected" ||
-          couponsResult.status === "rejected"
-        )
-          setSourceError(
-            "Não foi possível carregar todas as origens. Atualize a página para tentar novamente.",
-          );
-        setSourcesLoading(false);
-      },
-    );
     return () => {
-      cancelled = true;
+      sourceRequest.current++;
       if (simulationTimer.current !== null)
         clearTimeout(simulationTimer.current);
     };
@@ -994,6 +992,7 @@ export default function MarketingRoulette() {
             <Check size={16} /> {notice}
           </p>
         )}
+        {sourceError && <div role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm text-red-200">{sourceError}<button disabled={sourcesLoading} onClick={() => void loadSources()} className="ml-3 underline">Tentar carregar fontes novamente</button></div>}
         {loading ? (
           <Loader2 className="mx-auto animate-spin text-gold" />
         ) : (

@@ -22,6 +22,7 @@ from backend.schemas.roulette import (
     RouletteSegmentAdminIn, RouletteSegmentAdminOut,
     RouletteSegmentPublicOut,
     RouletteCampaignMetricsOut,
+    RoulettePrizeSourcesOut,
 )
 from backend.services.roulette_service import RouletteService
 from backend.services.roulette_admin_service import RouletteAdminService
@@ -127,6 +128,11 @@ def customer_benefits(
         expected_tenant_id=tenant_id,
     )
     return RouletteService(db, tenant_id).list_customer_benefits(customer_id)
+
+
+@router.get("/admin/prize-sources", response_model=RoulettePrizeSourcesOut)
+def admin_prize_sources(actor: AuthorizedTenantActor = Depends(marketing_view), db: Session = Depends(get_db)):
+    return RoulettePrizeSourcesOut.model_validate(RouletteAdminService(db, actor.tenant_id).prize_sources())
 
 
 @router.get("/admin/campaigns", response_model=list[RouletteCampaignAdminOut])

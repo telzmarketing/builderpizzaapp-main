@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.exceptions import DomainError
 from backend.models.product import Product
+from backend.models.coupon import Coupon
 from backend.models.roulette import RouletteCampaign, RouletteCampaignVersion, RoulettePrize, RouletteSegment
 from backend.schemas.roulette import (
     RouletteCampaignAdminIn, RoulettePrizeAdminIn, RoulettePrizeAdminOut,
@@ -31,6 +32,19 @@ class RouletteAdminService:
         if row is None:
             raise DomainError("Campanha da roleta nao encontrada.", code="RouletteCampaignNotFound")
         return row
+
+    def prize_sources(self) -> dict:
+        """Read-only Marketing lookup; never depends on catalog RBAC or legacy scope flags."""
+        return {
+            "gifts": self.db.query(Product).filter(
+                Product.tenant_id == self.tenant_id,
+                Product.product_type == "brinde",
+                Product.active.is_(True),
+            ).order_by(Product.name, Product.id).all(),
+            "coupons": self.db.query(Coupon).filter(
+                Coupon.tenant_id == self.tenant_id,
+            ).order_by(Coupon.code, Coupon.id).all(),
+        }
 
     @staticmethod
     def _popup_config(row: RouletteCampaign) -> RoulettePopupConfig:
