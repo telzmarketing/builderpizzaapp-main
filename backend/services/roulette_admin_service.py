@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from backend.core.exceptions import DomainError
+from backend.core.tenant_ownership import identity_catalog_enforcement_enabled
 from backend.models.product import Product
 from backend.models.coupon import Coupon
 from backend.models.roulette import RouletteCampaign, RouletteCampaignVersion, RoulettePrize, RouletteSegment
@@ -34,16 +35,19 @@ class RouletteAdminService:
         return row
 
     def prize_sources(self) -> dict:
-        """Read-only Marketing lookup; never depends on catalog RBAC or legacy scope flags."""
+        """Read-only Marketing lookup respecting the catalog's legacy/enforced mode."""
+        enforce_tenant = identity_catalog_enforcement_enabled()
+        gifts_query = self.db.query(Product).filter(
+            Product.product_type == "brinde",
+            Product.active.is_(True),
+        )
+        coupons_query = self.db.query(Coupon)
+        if enforce_tenant:
+            gifts_query = gifts_query.filter(Product.tenant_id == self.tenant_id)
+            coupons_query = coupons_query.filter(Coupon.tenant_id == self.tenant_id)
         return {
-            "gifts": self.db.query(Product).filter(
-                Product.tenant_id == self.tenant_id,
-                Product.product_type == "brinde",
-                Product.active.is_(True),
-            ).order_by(Product.name, Product.id).all(),
-            "coupons": self.db.query(Coupon).filter(
-                Coupon.tenant_id == self.tenant_id,
-            ).order_by(Coupon.code, Coupon.id).all(),
+            "gifts": gifts_query.order_by(Product.name, Product.id).all(),
+            "coupons": coupons_query.order_by(Coupon.code, Coupon.id).all(),
         }
 
     @staticmethod

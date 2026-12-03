@@ -42,7 +42,15 @@ TENANT = "coupon-tenant"
 CUSTOMER = "coupon-customer"
 
 
-def test_prize_sources_are_tenant_scoped_and_include_only_active_gift_products(db):
+@pytest.mark.parametrize("multi_tenant_auth", [False, True])
+def test_prize_sources_are_tenant_scoped_and_include_only_active_gift_products(db, monkeypatch, multi_tenant_auth):
+    monkeypatch.setattr(
+        "backend.core.tenant_ownership.get_settings",
+        lambda: SimpleNamespace(
+            MULTI_TENANT_AUTH_ENABLED=multi_tenant_auth,
+            TENANT_IDENTITY_CATALOG_ENFORCEMENT_ENABLED=True,
+        ),
+    )
     coupon(db)
     coupon(db, id="foreign-coupon", code="FOREIGN", tenant_id="foreign")
     coupon(db, id="unowned-coupon", code="UNOWNED", tenant_id=None)
@@ -62,6 +70,32 @@ def test_prize_sources_are_tenant_scoped_and_include_only_active_gift_products(d
     assert set(result.gifts[0].model_dump()) == {"id", "name", "active", "product_type"}
     assert result.coupons[0].coupon_type in ("percentage", "fixed")
     assert RouletteAdminService(db, "empty-tenant").prize_sources() == {"gifts": [], "coupons": []}
+
+
+@pytest.mark.parametrize("multi_tenant_auth", [False, True])
+def test_prize_sources_support_legacy_catalog_rows_without_tenant_ids(db, monkeypatch, multi_tenant_auth):
+    monkeypatch.setattr(
+        "backend.core.tenant_ownership.get_settings",
+        lambda: SimpleNamespace(
+            MULTI_TENANT_AUTH_ENABLED=multi_tenant_auth,
+            TENANT_IDENTITY_CATALOG_ENFORCEMENT_ENABLED=False,
+        ),
+    )
+    coupon(db, id="legacy-coupon", code="LEGACY", tenant_id=None)
+    coupon(db, id="owned-coupon", code="OWNED", tenant_id=TENANT)
+    for product_id, tenant, kind, active in [
+        ("legacy-gift", None, "brinde", True), ("owned-gift", TENANT, "brinde", True),
+        ("inactive-gift", None, "brinde", False), ("regular-pizza", None, "pizza", True),
+    ]:
+        db.add(Product(
+            id=product_id, tenant_id=tenant, name=product_id, description="",
+            price=0, product_type=kind, active=active,
+        ))
+    db.commit()
+
+    sources = RouletteAdminService(db, "tenant-legacy-default").prize_sources()
+    assert [row.id for row in sources["gifts"]] == ["legacy-gift", "owned-gift"]
+    assert [row.id for row in sources["coupons"]] == ["legacy-coupon", "owned-coupon"]
 
 
 def test_marketing_reader_can_load_prize_sources_without_cardapio_permission(db, monkeypatch):
