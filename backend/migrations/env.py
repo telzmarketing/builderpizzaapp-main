@@ -88,6 +88,10 @@ from backend.models import (  # noqa: F401
     roulette,
 )
 
+# These legacy WhatsApp ORM tables are still declared alongside the route.
+# Load the module for Alembic metadata without changing the database schema.
+import backend.routes.whatsapp_marketing  # noqa: F401,E402
+
 config = context.config
 
 if config.config_file_name is not None:
