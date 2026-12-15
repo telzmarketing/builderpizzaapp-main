@@ -1,10 +1,12 @@
 from backend.core.wave6_tenant_orm import (
     SCOPED_UNIQUES,
     WAVE6_TABLES,
+    _align_wave6_indexes,
     unsafe_wave6_statement_reason,
     wave6_tenant_column,
     wave6_tenant_orm_enabled,
 )
+from sqlalchemy import Column, MetaData, String, Table
 
 
 def test_wave6_inventory_and_scoped_uniques_are_complete():
@@ -42,6 +44,22 @@ def test_wave6_model_metadata_uses_migration_constraint_names():
     assert "fk_customer_ai_profiles_tenant" in fk_names
     assert "uq_customer_ai_profiles_tenant_id_id" in index_names
     assert "uq_mt_customer_ai_profile_customer" in index_names
+
+
+def test_wave6_index_listener_ignores_incomplete_alembic_table():
+    metadata = MetaData()
+    table = Table(
+        "ad_platform_integrations",
+        metadata,
+        Column("tenant_id", String),
+        Column("id", String),
+    )
+
+    _align_wave6_indexes(table, metadata)
+
+    assert "uq_ad_platform_integrations_tenant_id_id" in {
+        index.name for index in table.indexes
+    }
 
 
 def test_wave6_statement_guard_detects_unscoped_table_access():

@@ -171,6 +171,11 @@ def _align_wave6_indexes(table: Table, _metadata) -> None:
     if pair_name not in known:
         Index(pair_name, table.c.tenant_id, table.c.id, unique=True)
     scoped = SCOPED_UNIQUES.get(table.name)
+    # Alembic may attach a temporary table while reconstructing a constraint;
+    # only add the scoped index when that temporary definition has every
+    # column required by the real table.
+    if scoped and any(column not in table.c for column in scoped[1]):
+        return
     if scoped and scoped[0] not in known:
         name, columns, predicate = scoped
         kwargs = {"postgresql_where": text(predicate)} if predicate else {}
