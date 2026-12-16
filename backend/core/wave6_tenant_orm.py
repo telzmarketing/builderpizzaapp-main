@@ -109,13 +109,13 @@ def unsafe_wave6_statement_reason(statement: str) -> str | None:
 
 
 def wave6_tenant_column(table_name: str):
-    """Create the nullable, no-default ownership column used during expand."""
+    """Create the required, no-default ownership column in the final contract."""
     if table_name not in WAVE6_TABLES:
         raise ValueError(f"Table is outside Wave 6: {table_name}")
     return Column(
         String(),
         ForeignKey("tenants.id", name=_name("fk", table_name, "tenant")),
-        nullable=True,
+        nullable=False,
         default=None,
         server_default=None,
     )

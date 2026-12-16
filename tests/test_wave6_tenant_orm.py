@@ -27,9 +27,9 @@ def test_wave6_runtime_opt_in_defaults_off(monkeypatch):
     get_settings.cache_clear()
 
 
-def test_wave6_column_is_nullable_without_legacy_default():
+def test_wave6_column_is_required_without_legacy_default():
     column = wave6_tenant_column("crm_cards")
-    assert column.nullable is True
+    assert column.nullable is False
     assert column.default is None
     assert column.server_default is None
     assert next(iter(column.foreign_keys)).name == "fk_crm_cards_tenant"
