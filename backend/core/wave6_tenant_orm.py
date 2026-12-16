@@ -45,6 +45,16 @@ WAVE6_TABLES = frozenset({
     "marketing_workflows", "marketing_workflow_comments",
 })
 
+# These tables are still in the Wave 6 expand phase. Their contract migration
+# intentionally keeps tenant_id nullable until a later hardening migration.
+WAVE6_EXPAND_ONLY_TABLES = frozenset({
+    "store_notification_settings",
+    "store_notifications",
+    "store_notification_days",
+    "store_notification_impressions",
+    "store_notification_captured",
+})
+
 _WRITE_OR_READ_RE = re.compile(r"^\s*(select|insert|update|delete)\b", re.IGNORECASE | re.DOTALL)
 _TENANT_FILTER_RE = re.compile(r"\btenant_id\b", re.IGNORECASE)
 
@@ -115,7 +125,7 @@ def wave6_tenant_column(table_name: str):
     return Column(
         String(),
         ForeignKey("tenants.id", name=_name("fk", table_name, "tenant")),
-        nullable=False,
+        nullable=table_name in WAVE6_EXPAND_ONLY_TABLES,
         default=None,
         server_default=None,
     )

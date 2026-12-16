@@ -1,5 +1,6 @@
 from backend.core.wave6_tenant_orm import (
     SCOPED_UNIQUES,
+    WAVE6_EXPAND_ONLY_TABLES,
     WAVE6_TABLES,
     _align_wave6_indexes,
     unsafe_wave6_statement_reason,
@@ -33,6 +34,17 @@ def test_wave6_column_is_required_without_legacy_default():
     assert column.default is None
     assert column.server_default is None
     assert next(iter(column.foreign_keys)).name == "fk_crm_cards_tenant"
+
+
+def test_wave6_expand_only_tables_keep_nullable_tenant_column():
+    assert WAVE6_EXPAND_ONLY_TABLES == {
+        "store_notification_settings",
+        "store_notifications",
+        "store_notification_days",
+        "store_notification_impressions",
+        "store_notification_captured",
+    }
+    assert wave6_tenant_column("store_notifications").nullable is True
 
 
 def test_wave6_model_metadata_uses_migration_constraint_names():
